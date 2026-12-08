@@ -64,7 +64,10 @@ Settings Settings::load(const std::string& path)
             continue;
         std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
         try {
-            if (key == "source") s.source = value == "airpods" ? HeadSource::AirPods : HeadSource::TrackIR;
+            if (key == "source")
+                s.source = value == "airpods" ? HeadSource::AirPods
+                         : value == "auto"    ? HeadSource::Auto
+                                              : HeadSource::TrackIR;
             else if (key == "profile") s.profile = value;
             else if (key == "smoothing") s.smoothing = std::clamp(std::stod(value), 0.0, 0.95);
             else if (key == "clip_type") s.clipType = value == "pro" ? ClipType::TrackClipPro : ClipType::TrackClip;
@@ -99,6 +102,7 @@ Settings Settings::load(const std::string& path)
             else if (key == "airpods_drift") s.airpodsDrift = std::clamp(std::stod(value), 0.0, 10.0);
             else if (key == "airpods_learn_bias") s.airpodsLearnBias = std::stoi(value) != 0;
             else if (key == "airpods_drift_log") s.airpodsDriftLog = std::stoi(value) != 0;
+            else if (key == "airpods_neck_model") s.airpodsNeckModel = value == "1" || value == "on" || value == "true";
         } catch (...) {
             // keep the default for a malformed value
         }
@@ -123,7 +127,8 @@ bool Settings::save(const std::string& path) const
         for (int i = 0; i < 3; i++)
             airpodsSigns[i] = airpodsAxisSign[size_t(i)];
         f << "# sightline settings (edited by the menu-bar app and `sightline check`)\n"
-          << "source = " << (source == HeadSource::AirPods ? "airpods" : "trackir") << "\n"
+          << "source = "
+          << (source == HeadSource::AirPods ? "airpods" : source == HeadSource::Auto ? "auto" : "trackir") << "\n"
           << "profile = " << profile << "\n"
           << "smoothing = " << smoothing << "\n"
           << "clip_type = " << (clipType == ClipType::TrackClipPro ? "pro" : "clip") << "\n"
@@ -144,7 +149,8 @@ bool Settings::save(const std::string& path) const
           << "airpods_axis_sign = " << joinNumbers(airpodsSigns, 3) << "\n"
           << "airpods_drift = " << airpodsDrift << "\n"
           << "airpods_learn_bias = " << (airpodsLearnBias ? 1 : 0) << "\n"
-          << "airpods_drift_log = " << (airpodsDriftLog ? 1 : 0) << "\n";
+          << "airpods_drift_log = " << (airpodsDriftLog ? 1 : 0) << "\n"
+          << "airpods_neck_model = " << (airpodsNeckModel ? 1 : 0) << "\n";
         if (!f)
             return false;
     }
