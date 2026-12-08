@@ -92,10 +92,10 @@ $(APP_BUNDLE)/Contents/MacOS/SightlineApp: $(BUILD)/SightlineApp $(BUILD)/sightl
 	codesign -s - -f --deep $(APP_BUNDLE).new
 	rm -rf $(APP_BUNDLE) && mv $(APP_BUNDLE).new $(APP_BUNDLE)
 
-# App icon, drawn in code by tools/make_icon.swift.
-$(BUILD)/AppIcon.icns: tools/make_icon.swift
+# App icon: assets/AppIcon.png placed on the macOS icon grid by tools/make_icon.swift.
+$(BUILD)/AppIcon.icns: assets/AppIcon.png tools/make_icon.swift
 	rm -rf $(BUILD)/AppIcon.iconset && mkdir -p $(BUILD)
-	swift tools/make_icon.swift $(BUILD)/AppIcon.iconset
+	swift tools/make_icon.swift assets/AppIcon.png $(BUILD)/AppIcon.iconset
 	iconutil -c icns -o $@ $(BUILD)/AppIcon.iconset
 
 # X-Plane plugin. The SDK (MIT-style licence) is downloaded into build/, never committed.
