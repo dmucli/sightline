@@ -31,6 +31,7 @@ public:
         bool connected = false;  // headphones with head tracking are connected
         int connects = 0;        // connect events since the last status() call
         int disconnects = 0;
+        int outputChanges = 0;   // the Mac's default sound output changed, since the last status() call
     };
 
     HeadphoneMotion();
@@ -46,6 +47,9 @@ public:
     void start();
     void stop();
     void restart();  // stop and start again, for when samples stall
+    // Throws the motion manager away and makes a new one. CoreMotion does not always report headphones that were
+    // already connected, or that became the sound output after the updates started; a new manager picks them up.
+    void reset();
 
     // Moves the queued samples into `out`, waiting up to `timeout` if none are queued yet.
     void wait(std::vector<HeadphoneSample>& out, std::chrono::milliseconds timeout);

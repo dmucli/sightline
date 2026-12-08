@@ -1,18 +1,25 @@
-# TrackIR for macOS
+# Sightline
 
-Use a **NaturalPoint TrackIR 5** head tracker on a Mac, natively. NaturalPoint only ships TrackIR software for
-Windows; this project is an independent macOS reimplementation of it, written from a reverse-engineering study of
-TrackIR 5.5.3.
+Head tracking for the Mac. Turn your head and the view in your flight sim or game follows. Sightline works with
+either of two trackers:
 
-- **Menu-bar app**: start/stop, pause and recenter (global hotkeys), live view of what the camera sees, a curve
-  editor for each axis, TrackIR profile support, open at login.
+- a **NaturalPoint TrackIR 5** camera, driven natively (NaturalPoint only ships TrackIR software for Windows; this is
+  an independent macOS reimplementation, written from a reverse-engineering study of TrackIR 5.5.3);
+- **AirPods** with spatial-audio head tracking: no camera, no clip. See [AirPods](#airpods).
+
+What it gives you:
+
+- **Menu-bar app**: switch tracker, start/stop, pause and recenter (global hotkeys), live view, a curve editor for
+  each axis, TrackIR profile support, open at login.
 - **X-Plane 11/12 plugin**: your head moves the pilot's view in the 3-D cockpit. No opentrack, no network setup.
 - **opentrack output** (UDP), for any other app that opentrack supports.
-- **Windows games under Wine/CrossOver**: drop-in `NPClient.dll` / `NPClient64.dll` so games see normal TrackIR.
-- **AirPods as a head tracker**: switch from the TrackIR camera to AirPods (3rd generation or newer, Pro, Max) in
-  the menu, or with a key. Everything above works the same with either one. See [AirPods](#airpods).
+- **Windows games under Wine/CrossOver**: drop-in `NPClient.dll` / `NPClient64.dll`, so games that support TrackIR
+  see a normal TrackIR, whichever tracker you use.
 - No kernel extension and no third-party libraries: it talks to the camera directly over USB.
 
+> Sightline was called *TrackIR for macOS* before version 0.4. See [Upgrading from TrackIR for
+> macOS](#upgrading-from-trackir-for-macos).
+>
 > Unofficial project, not affiliated with or endorsed by NaturalPoint. TrackIR is a trademark of NaturalPoint, Inc.
 > No NaturalPoint code or data is included here. Use it with your own TrackIR hardware and software.
 > Rights holders with concerns: please see [Legal](#legal).
@@ -37,31 +44,31 @@ TrackIR 5.5.3.
 | X-Plane plugin | Works: tested in X-Plane 12.4.3 on Apple Silicon. X-Plane 11 should work but is untested |
 | Older TrackIR 5 (131d:0157 / 0158) | Implemented, untested |
 | Wine/CrossOver `NPClient.dll` | Works: tested in DCS under CrossOver (with AirPods). Also verified against NaturalPoint's own DLL in an emulator |
-| AirPods head tracking | Works: tested with AirPods (3rd generation), in flight. Builds on [AirTracker](https://github.com/crippler95/airtracker) |
+| AirPods head tracking | Works: tested with AirPods (3rd generation), in flight, with drift correction. Builds on [AirTracker](https://github.com/crippler95/airtracker) |
 | TrackIR 4 and older | Not supported |
 
 ## Install
 
 ### 1. Download, or build
 
-**Download:** on the [Releases page](https://github.com/dmucli/trackir-macos/releases), get
-`TrackIR-macOS-app.zip` (and `TrackIR-macOS-xplane-plugin.zip` or `TrackIR-macOS-NPClient-dlls.zip` if you need
-them). Unzip it and move *TrackIR-macOS* to your Applications folder. It runs on Apple Silicon and Intel Macs.
+**Download:** on the [Releases page](https://github.com/dmucli/sightline/releases), get
+`Sightline-app.zip` (and `Sightline-xplane-plugin.zip` or `Sightline-NPClient-dlls.zip` if you need
+them). Unzip it and move *Sightline* to your Applications folder. It runs on Apple Silicon and Intel Macs.
 
 The download is not notarised by Apple, so the first time macOS refuses to open it. Open it once, then go to System
 Settings › Privacy & Security, scroll down and click **Open Anyway**. (Or, in Terminal:
-`xattr -dr com.apple.quarantine /Applications/TrackIR-macOS.app`.) You only need to do this once per version.
+`xattr -dr com.apple.quarantine /Applications/Sightline.app`.) You only need to do this once per version.
 
 **Build** it yourself instead (this needs the Xcode Command Line Tools):
 
 ```sh
-git clone https://github.com/dmucli/trackir-macos.git
-cd trackir-macos
-make app        # the menu-bar app: build/TrackIR-macOS.app
+git clone https://github.com/dmucli/sightline.git
+cd sightline
+make app        # the menu-bar app: build/Sightline.app
 make xplane     # the X-Plane plugin (downloads the X-Plane SDK into build/ the first time)
 ```
 
-Move `build/TrackIR-macOS.app` to your Applications folder. The app is built and signed on your own Mac, so it
+Move `build/Sightline.app` to your Applications folder. The app is built and signed on your own Mac, so it
 opens without Gatekeeper warnings.
 
 ### 2. Import TrackIR's profiles (recommended)
@@ -72,15 +79,15 @@ included. Copy them from the official installer instead. Nothing from the instal
 ```sh
 brew install sevenzip msitools
 tools/extract-trackir.sh ~/Downloads/TrackIR_5.5.3.exe ~/TrackIR5
-build/trackir-mac extract-fpga ~/TrackIR5/TrackIR5.exe
+build/sightline extract-fpga ~/TrackIR5/TrackIR5.exe
 ```
 
-This puts the profiles and camera data in `~/Library/Application Support/TrackIR-macOS/`. The current TrackIR 5
+This puts the profiles and camera data in `~/Library/Application Support/Sightline/`. The current TrackIR 5
 also works without this step, with 1:1 curves and without the camera's authenticity check.
 
 ### 3. Plug in the camera and start the app
 
-Plug in the TrackIR (a USB hub is fine), put the clip on and open **TrackIR for macOS**. A target icon appears in
+Plug in the TrackIR (a USB hub is fine), put the clip on and open **Sightline**. A target icon appears in
 the menu bar, and the camera's lights come on. Choose **Live View** to see the markers and the six axes move.
 
 ### 4. Check your axes (once)
@@ -160,24 +167,30 @@ DCS under CrossOver sees normal TrackIR either way.
 Tips:
 
 - AirPods report about 25 times a second. The app smooths between readings, so the view moves without steps.
-- Over a long flight the yaw can drift slowly. Press Recenter, or set *Yaw drift correction* in Settings › AirPods
-  (try 0.5 °/s). It pulls the view back to the centre at that speed, so leave it at 0 if you hold long looks to
-  the side.
+- AirPods have no compass, so the yaw drifts slowly. *Learn the drift while my head is still* (Settings › AirPods,
+  on by default) measures that drift whenever you hold your head still and removes it all the time. It takes a
+  minute or two of flying to learn, and it never pulls a held look to the side back to the centre. For what is left,
+  set *Centre pull* (try 0.3 °/s): while your head is still and within 15° of the centre, the view eases back to it.
+  Recenter always fixes drift straight away.
+- To see how much your AirPods drift, tick *Write a drift log*. Every 10 s it adds a row to
+  `~/Library/Logs/Sightline/airpods-drift.csv` (raw and corrected yaw, learned drift in °/min, how much of the
+  time your head was still), and each Recenter records how far off the view was. The Live View log shows a summary
+  every minute.
 - Turn off automatic switching on your iPhone (Settings › Bluetooth › your AirPods › Connect to This iPhone › When
   Last Connected to This iPhone) so the AirPods don't jump to the phone mid-game.
-- AirPods tracking is in the menu-bar app only. `trackir-mac` on the command line always uses the camera.
+- AirPods tracking is in the menu-bar app only. `sightline` on the command line always uses the camera.
 
 ## X-Plane
 
-1. Copy the folder `build/xplane/TrackIR-macOS` into `X-Plane 12/Resources/plugins/` (X-Plane 11 works the same).
+1. Copy the folder `build/xplane/Sightline` into `X-Plane 12/Resources/plugins/` (X-Plane 11 works the same).
 2. Start the menu-bar app, then X-Plane. In the 3-D cockpit view, the pilot's head follows yours.
-3. The plugin's menu is under **Plugins › TrackIR (macOS)**: *Head tracking* (on/off), *Pause*, *Recenter* and a
+3. The plugin's menu is under **Plugins › Sightline**: *Head tracking* (on/off), *Pause*, *Recenter* and a
    status line.
 
 Notes:
 
-- The same actions are X-Plane commands, `trackir_macos/toggle`, `trackir_macos/pause` and
-  `trackir_macos/recenter`. Bind them to keys or joystick buttons in X-Plane's settings.
+- The same actions are X-Plane commands, `sightline/toggle`, `sightline/pause` and `sightline/recenter`. Bind them
+  to keys or joystick buttons in X-Plane's settings. The old `trackir_macos/…` names still work.
 - Tracking starts from wherever X-Plane's head is when it takes over. While it is on, it controls the view, so
   keyboard and mouse view moves are overridden. To adjust your seat position, switch *Head tracking* off, move the
   view, then switch it back on.
@@ -196,45 +209,56 @@ Notes:
 2. Copy `build/wine/NPClient.dll` and `NPClient64.dll` into the bottle, e.g. `C:\TrackIR\`.
 3. In the bottle's registry, set `HKEY_CURRENT_USER\Software\NaturalPoint\NATURALPOINT\NPClient Location` to
    `C:\TrackIR\` (with the trailing backslash).
-4. Keep the menu-bar app running. Games find it through `Z:\tmp\TrackIR-macOS.bridge`.
+4. Keep the menu-bar app running. Games find it through `Z:\tmp\Sightline.bridge`.
 
 ## Command line
 
-The app bundles `trackir-mac`, which can also be used on its own (from `build/`):
+The app bundles `sightline`, which can also be used on its own (from `build/`):
 
 ```sh
-trackir-mac list                    # is the camera detected?
-trackir-mac run --verbose           # track in the terminal (Ctrl-C to stop)
-trackir-mac run --profile ~/Library/Application\ Support/TrackIR-macOS/Profiles/flying.xml --udp 127.0.0.1:4242
-trackir-mac check                   # the guided axis check
-trackir-mac recenter                # recenter a running tracker
-trackir-mac --help                  # all options
+sightline list                    # is the camera detected?
+sightline run --verbose           # track in the terminal (Ctrl-C to stop)
+sightline run --profile ~/Library/Application\ Support/Sightline/Profiles/flying.xml --udp 127.0.0.1:4242
+sightline check                   # the guided axis check
+sightline recenter                # recenter a running tracker
+sightline --help                  # all options
 ```
 
-Settings are shared with the app, in `~/Library/Application Support/TrackIR-macOS/settings.ini`. Command-line options
+Settings are shared with the app, in `~/Library/Application Support/Sightline/settings.ini`. Command-line options
 override them for one run. Only one program can use the camera at a time, so quit the app (or switch Tracking off)
-before running `trackir-mac run`.
+before running `sightline run`.
+
+## Upgrading from TrackIR for macOS
+
+- **Settings and profiles** move from `~/Library/Application Support/TrackIR-macOS` to `…/Sightline` by themselves
+  the first time Sightline starts.
+- **App**: quit the old app, delete `TrackIR-macOS.app` and use `Sightline.app`. Turn *Open at Login* on again in
+  the menu, and allow Sightline in System Settings › Privacy & Security › Motion & Fitness if you use AirPods.
+- **X-Plane**: delete `Resources/plugins/TrackIR-macOS` and copy in `build/xplane/Sightline`. Your key and
+  joystick bindings for the `trackir_macos/…` commands keep working.
+- **Wine/CrossOver**: run `make npclient` and copy the new `NPClient.dll` and `NPClient64.dll` over the old ones.
+  The old DLLs look for the old bridge file and will not see Sightline.
 
 ## Troubleshooting
 
 | Problem | What to try |
 |---|---|
 | `no NaturalPoint (131d) devices found` | Check System Information › USB lists a device with vendor id 0x131d. Try another port or hub |
-| The camera's lights stay off | Normal until the app or `trackir-mac run` starts it |
+| The camera's lights stay off | Normal until the app or `sightline run` starts it |
 | Lots of markers / pose jumps around | The camera faces something bright or reflective, or is lying face down. Check the Live View |
 | Clip not found at the edges of your movement | Lower the marker threshold, or move the camera so you stay inside its view |
 | An axis moves the wrong way | Run the axis check. To flip an axis only for one profile, use *Inverted* in Settings › Curves |
 | X-Plane plugin status says "tracker not running" | Start the menu-bar app and make sure Tracking is ticked |
 | AirPods: "not connected, or not the Mac's audio output" | Pick the AirPods as the output in Control Centre › Sound |
 | AirPods: "waiting for motion" | Play some audio through them. Check that spatial audio head tracking works in Control Centre |
-| AirPods: "Motion & Fitness access is off" | System Settings › Privacy & Security › Motion & Fitness: turn on TrackIR for macOS. After a rebuild of the app you may need to turn it off and on again |
+| AirPods: "Motion & Fitness access is off" | System Settings › Privacy & Security › Motion & Fitness: turn on Sightline. After a rebuild of the app you may need to turn it off and on again |
 
 ## Building and testing
 
 ```sh
-make              # build/trackir-mac
-make app          # build/TrackIR-macOS.app (includes trackir-mac)
-make xplane       # build/xplane/TrackIR-macOS/mac_x64/TrackIR-macOS.xpl (Intel + Apple Silicon)
+make              # build/sightline
+make app          # build/Sightline.app (includes sightline)
+make xplane       # build/xplane/Sightline/mac_x64/Sightline.xpl (Intel + Apple Silicon)
 make test         # unit and integration tests, with camera emulators
 make xplane-test  # loads the plugin into a fake X-Plane and drives it
 make npclient     # Wine DLLs (brew install mingw-w64)
@@ -265,7 +289,7 @@ docs/           PROTOCOL.md: the reverse-engineered protocol and algorithms
 ## How it works
 
 ```
-TrackIR camera ──USB──▶ trackir-mac engine ──▶ /tmp/TrackIR-macOS.bridge ──▶ X-Plane plugin
+TrackIR camera ──USB──▶ sightline engine ──▶ /tmp/Sightline.bridge ──▶ X-Plane plugin
  (finds the IR markers)   (pose + profile)                          └──────▶ NPClient.dll (Wine games)
                      ▲                     └──▶ UDP ──▶ opentrack
 AirPods ──CoreMotion─┘ (or)
@@ -287,5 +311,5 @@ protocol, the frame formats, the lens and pose model, and the game-side shared-m
 - The AirPods support is ported in part from [AirTracker](https://github.com/crippler95/airtracker) (MIT licence).
   Its notice is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Rights holders:** if you represent NaturalPoint or another rights holder and have a concern about anything in
-  this repository, please [open an issue](https://github.com/dmucli/trackir-macos/issues) and it will be looked at
+  this repository, please [open an issue](https://github.com/dmucli/sightline/issues) and it will be looked at
   promptly, including removing material where appropriate.

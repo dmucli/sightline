@@ -32,13 +32,13 @@ jobs:
 
       - name: Check the app runs on both kinds of Mac
         run: |
-          lipo -info build/universal/TrackIR-macOS.app/Contents/MacOS/TrackIR-macOS
-          lipo -info build/universal/TrackIR-macOS.app/Contents/MacOS/trackir-mac
-          codesign --verify --deep --strict build/universal/TrackIR-macOS.app
+          lipo -info build/universal/Sightline.app/Contents/MacOS/SightlineApp
+          lipo -info build/universal/Sightline.app/Contents/MacOS/sightline
+          codesign --verify --deep --strict build/universal/Sightline.app
 
       - uses: actions/upload-artifact@v6
         with:
-          name: TrackIR-macOS
+          name: Sightline
           path: build/universal/dist/*.zip
 
       - name: Attach the downloads to the release

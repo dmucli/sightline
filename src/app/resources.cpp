@@ -31,7 +31,34 @@ const std::vector<VendorBlob>& vendorBlobs()
 std::string resourceDirectory()
 {
     const char* home = getenv("HOME");
-    return std::string(home ? home : ".") + "/Library/Application Support/TrackIR-macOS";
+    std::string base = std::string(home ? home : ".") + "/Library/Application Support/";
+    std::string dir = base + "Sightline";
+    static bool migrated = false;
+    if (!migrated) {
+        migrated = true;
+        migrateResourceDirectory(base + "TrackIR-macOS", dir);
+    }
+    return dir;
+}
+
+void migrateResourceDirectory(const std::string& oldDir, const std::string& newDir)
+{
+    // Before the rename to Sightline the folder was "TrackIR-macOS": move it over once, with the paths in
+    // settings.ini (the profile) pointing into the new folder.
+    struct stat st {};
+    if (stat(newDir.c_str(), &st) == 0 || stat(oldDir.c_str(), &st) != 0)
+        return;
+    if (rename(oldDir.c_str(), newDir.c_str()) != 0)
+        return;
+    std::string ini = newDir + "/settings.ini";
+    std::ifstream in(ini);
+    if (!in)
+        return;
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    for (size_t at = 0; (at = text.find(oldDir, at)) != std::string::npos; at += newDir.size())
+        text.replace(at, oldDir.size(), newDir);
+    std::ofstream(ini, std::ios::trunc) << text;
 }
 
 namespace {
@@ -138,7 +165,7 @@ DriverResources loadDriverResources(const CameraModel& model, std::vector<std::s
     if (model.fpgaResource >= 0) {
         std::string name = model.fpgaResource == 9 ? "fpga_rev9.bin" : model.fpgaResource == 0x12 ? "fpga_rev18.bin" : "fpga_rev5.bin";
         if (!readFile(dir + "/" + name, r.fpgaImage))
-            messages.push_back("missing " + dir + "/" + name + "; run: trackir-mac extract-fpga /path/to/TrackIR5.exe");
+            messages.push_back("missing " + dir + "/" + name + "; run: sightline extract-fpga /path/to/TrackIR5.exe");
     }
     if (model.protocol == ProtocolKind::Secure) {
         std::vector<uint8_t> keys;

@@ -229,6 +229,8 @@ static NSString* ns(const std::string& s)
     NSButton* _apNeck;
     NSSlider* _apDrift;
     NSTextField* _apDriftValue;
+    NSButton* _apLearnBias;
+    NSButton* _apDriftLog;
 }
 
 static NSTextField* label(NSString* text)
@@ -267,7 +269,7 @@ static NSView* padded(NSView* content)
                                               styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
-    w.title = @"TrackIR Settings";
+    w.title = @"Sightline Settings";
     w.releasedWhenClosed = NO;
     if (!(self = [super initWithWindow:w]))
         return nil;
@@ -347,6 +349,12 @@ static NSView* padded(NSView* content)
     _apDrift = [NSSlider sliderWithValue:0 minValue:0 maxValue:3 target:self action:@selector(changed:)];
     [_apDrift.widthAnchor constraintEqualToConstant:260].active = YES;
     _apDriftValue = [NSTextField labelWithString:@""];
+    _apLearnBias = [NSButton checkboxWithTitle:@"Learn the drift while my head is still"
+                                        target:self
+                                        action:@selector(changed:)];
+    _apDriftLog = [NSButton checkboxWithTitle:@"Write a drift log (~/Library/Logs/Sightline/airpods-drift.csv)"
+                                       target:self
+                                       action:@selector(changed:)];
 
     NSGridView* grid = [NSGridView gridViewWithViews:@[
         @[ label(@"Head tracker:"), _source ],
@@ -361,14 +369,13 @@ static NSView* padded(NSView* content)
         @[ [NSGridCell emptyContentView],
            note(@"Your head turns about your neck, so your eyes move a few centimetres when you look around or "
                 @"down. This adds that small movement to X, Y and Z. It is not real leaning.") ],
-        @[ label(@"Yaw drift correction:"), [NSStackView stackViewWithViews:@[ _apDrift, _apDriftValue ]] ],
-        @[ [NSGridCell emptyContentView],
-           note(@"AirPods slowly drift in yaw over a long session. This pulls the view back to the centre by at "
-                @"most this many degrees per second. 0 turns it off; recentering (F12) also fixes drift.") ],
+        @[ label(@"Yaw drift:"), _apLearnBias ],
+        @[ label(@"Centre pull:"), [NSStackView stackViewWithViews:@[ _apDrift, _apDriftValue ]] ],
+        @[ [NSGridCell emptyContentView], _apDriftLog ],
         @[ label(@"Requirements:"),
            note(@"macOS 14 or later and AirPods with spatial-audio head tracking (AirPods 3rd generation, AirPods 4, "
                 @"AirPods Pro, AirPods Max or Beats Fit Pro). They must be the Mac's audio output: if the status "
-                @"says “waiting for motion”, play some audio. Allow TrackIR for macOS in System Settings › Privacy "
+                @"says “waiting for motion”, play some audio. Allow Sightline in System Settings › Privacy "
                 @"& Security › Motion & Fitness.") ],
     ]];
     grid.rowSpacing = 10;
@@ -426,7 +433,7 @@ static NSView* padded(NSView* content)
     }
     NSGridView* grid = [NSGridView gridViewWithViews:@[
         @[ label(@"X-Plane, Wine games:"), note(@"Always on: the X-Plane plugin and the Wine NPClient.dll read "
-                                                @"/tmp/TrackIR-macOS.bridge.") ],
+                                                @"/tmp/Sightline.bridge.") ],
         @[ label(@"opentrack:"), _udp ],
         @[ label(@"Host / port:"), [NSStackView stackViewWithViews:@[ _udpHost, _udpPort ]] ],
         @[ label(@"Recenter key:"), _keyRecenter ],
@@ -435,7 +442,7 @@ static NSView* padded(NSView* content)
         @[ [NSGridCell emptyContentView],
            note(@"Global keys work in every app. On a Mac keyboard press fn with the F key unless “Use F1, F2, "
                 @"etc. keys as standard function keys” is on. In X-Plane you can also bind the "
-                @"trackir_macos/recenter and trackir_macos/pause commands to joystick buttons.") ],
+                @"sightline/recenter and sightline/pause commands to joystick buttons.") ],
     ]];
     grid.rowSpacing = 10;
     grid.columnSpacing = 10;
@@ -466,6 +473,8 @@ static NSView* padded(NSView* content)
     for (int i = 0; i < 3; i++)
         _apInvert[i].state = s.airpodsAxisSign[size_t(i)] < 0 ? NSControlStateValueOn : NSControlStateValueOff;
     _apDrift.doubleValue = s.airpodsDrift;
+    _apLearnBias.state = s.airpodsLearnBias ? NSControlStateValueOn : NSControlStateValueOff;
+    _apDriftLog.state = s.airpodsDriftLog ? NSControlStateValueOn : NSControlStateValueOff;
     static const char* names[6] = {"yaw", "pitch", "roll", "x", "y", "z"};
     NSMutableString* signs = [NSMutableString string];
     for (int i = 0; i < 6; i++)
@@ -576,6 +585,8 @@ static NSView* padded(NSView* content)
         s.airpodsAxisSign[size_t(i)] = _apInvert[i].state == NSControlStateValueOn ? -1 : 1;
     double drift = std::round(_apDrift.doubleValue * 10) / 10;
     s.airpodsDrift = drift < 0.05 ? 0 : drift;
+    s.airpodsLearnBias = _apLearnBias.state == NSControlStateValueOn;
+    s.airpodsDriftLog = _apDriftLog.state == NSControlStateValueOn;
     [_controller applySettings:s];
     [self updateLabels];
 }

@@ -1,8 +1,9 @@
-// X-Plane plugin: moves the pilot's head in the 3-D cockpit from the pose trackir-mac (CLI or menu-bar app)
-// publishes in /tmp/TrackIR-macOS.bridge. No opentrack or network needed.
+// X-Plane plugin: moves the pilot's head in the 3-D cockpit from the pose sightline (CLI or menu-bar app)
+// publishes in /tmp/Sightline.bridge. No opentrack or network needed.
 //
 // Plugins menu > TrackIR (macOS): enable, pause, recenter. The same actions are X-Plane commands
-// (trackir_macos/toggle, trackir_macos/pause, trackir_macos/recenter) for keyboard or joystick bindings.
+// (sightline/toggle, sightline/pause, sightline/recenter) for keyboard or joystick bindings. The trackir_macos/*
+// names from before the rename still work, so existing bindings keep working.
 #include "XPLMDataAccess.h"
 #include "XPLMMenus.h"
 #include "XPLMPlugin.h"
@@ -54,7 +55,7 @@ void debug(const char* fmt, const char* arg = "")
 {
     char line[256];
     std::snprintf(line, sizeof(line), fmt, arg);
-    std::string s = std::string("TrackIR-macOS: ") + line + "\n";
+    std::string s = std::string("Sightline: ") + line + "\n";
     XPLMDebugString(s.c_str());
 }
 
@@ -135,6 +136,7 @@ struct State {
     XPLMDataRef viewType = nullptr, vrEnabled = nullptr;
     XPLMFlightLoopID loop = nullptr;
     XPLMCommandRef cmdToggle = nullptr, cmdPause = nullptr, cmdRecenter = nullptr;
+    XPLMCommandRef oldToggle = nullptr, oldPause = nullptr, oldRecenter = nullptr;  // trackir_macos/* aliases
     XPLMMenuID menu = nullptr;
     int menuToggle = -1, menuPause = -1, menuStatus = -1;
 
@@ -204,7 +206,7 @@ float onFlightLoop(float, float, int, void*)
     if (!g.enabled)
         status = "disabled";
     else if (!alive)
-        status = "tracker not running (start trackir-mac)";
+        status = "tracker not running (start sightline)";
     else if (!posed)
         status = "clip not visible";
     else if (vr)
@@ -233,13 +235,13 @@ int onCommand(XPLMCommandRef cmd, XPLMCommandPhase phase, void*)
 {
     if (phase != xplm_CommandBegin)
         return 0;
-    if (cmd == g.cmdToggle) {
+    if (cmd == g.cmdToggle || cmd == g.oldToggle) {
         g.enabled = !g.enabled;
         if (!g.enabled)
             release(true);
-    } else if (cmd == g.cmdPause) {
+    } else if (cmd == g.cmdPause || cmd == g.oldPause) {
         g.paused = !g.paused;
-    } else if (cmd == g.cmdRecenter) {
+    } else if (cmd == g.cmdRecenter || cmd == g.oldRecenter) {
         if (g.bridge.alive())
             tir_bridge_push_command(g.bridge.map, NP_CMD_RECENTER, 0);
     }
@@ -253,9 +255,9 @@ void onMenu(void*, void*) {}
 
 PLUGIN_API int XPluginStart(char* name, char* signature, char* description)
 {
-    std::strcpy(name, "TrackIR for macOS");
-    std::strcpy(signature, "trackir_macos.head_tracking");
-    std::strcpy(description, "Head tracking from trackir-mac (TrackIR 5 on macOS).");
+    std::strcpy(name, "Sightline");
+    std::strcpy(signature, "sightline.head_tracking");
+    std::strcpy(description, "Head tracking from Sightline (TrackIR 5 or AirPods on macOS).");
 
     for (int i = 0; i < HeadAxes; i++) {
         g.head[i] = XPLMFindDataRef(kHeadRefs[i]);
@@ -269,15 +271,18 @@ PLUGIN_API int XPluginStart(char* name, char* signature, char* description)
     if (!g.viewType)
         return 0;
 
-    g.cmdToggle = XPLMCreateCommand("trackir_macos/toggle", "TrackIR: toggle head tracking");
-    g.cmdPause = XPLMCreateCommand("trackir_macos/pause", "TrackIR: pause/resume head tracking");
-    g.cmdRecenter = XPLMCreateCommand("trackir_macos/recenter", "TrackIR: recenter");
-    for (XPLMCommandRef c : {g.cmdToggle, g.cmdPause, g.cmdRecenter})
+    g.cmdToggle = XPLMCreateCommand("sightline/toggle", "Sightline: toggle head tracking");
+    g.cmdPause = XPLMCreateCommand("sightline/pause", "Sightline: pause/resume head tracking");
+    g.cmdRecenter = XPLMCreateCommand("sightline/recenter", "Sightline: recenter");
+    g.oldToggle = XPLMCreateCommand("trackir_macos/toggle", "Sightline: toggle head tracking (old name)");
+    g.oldPause = XPLMCreateCommand("trackir_macos/pause", "Sightline: pause/resume head tracking (old name)");
+    g.oldRecenter = XPLMCreateCommand("trackir_macos/recenter", "Sightline: recenter (old name)");
+    for (XPLMCommandRef c : {g.cmdToggle, g.cmdPause, g.cmdRecenter, g.oldToggle, g.oldPause, g.oldRecenter})
         XPLMRegisterCommandHandler(c, onCommand, 1, nullptr);
 
     XPLMMenuID plugins = XPLMFindPluginsMenu();
-    int item = XPLMAppendMenuItem(plugins, "TrackIR (macOS)", nullptr, 0);
-    g.menu = XPLMCreateMenu("TrackIR (macOS)", plugins, item, onMenu, nullptr);
+    int item = XPLMAppendMenuItem(plugins, "Sightline", nullptr, 0);
+    g.menu = XPLMCreateMenu("Sightline", plugins, item, onMenu, nullptr);
     g.menuToggle = XPLMAppendMenuItemWithCommand(g.menu, "Head tracking", g.cmdToggle);
     g.menuPause = XPLMAppendMenuItemWithCommand(g.menu, "Pause", g.cmdPause);
     XPLMAppendMenuItemWithCommand(g.menu, "Recenter", g.cmdRecenter);
@@ -296,7 +301,7 @@ PLUGIN_API void XPluginStop(void)
     if (g.loop)
         XPLMDestroyFlightLoop(g.loop);
     g.loop = nullptr;
-    for (XPLMCommandRef c : {g.cmdToggle, g.cmdPause, g.cmdRecenter})
+    for (XPLMCommandRef c : {g.cmdToggle, g.cmdPause, g.cmdRecenter, g.oldToggle, g.oldPause, g.oldRecenter})
         if (c)
             XPLMUnregisterCommandHandler(c, onCommand, 1, nullptr);
     if (g.menu)

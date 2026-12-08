@@ -1,10 +1,10 @@
-// trackir-mac: macOS replacement for TrackIR5.exe's tracking path.
+// sightline: macOS replacement for TrackIR5.exe's tracking path.
 //
-//   trackir-mac list
-//   trackir-mac extract-fpga <TrackIR5.exe> [out-dir]
-//   trackir-mac run [options]
-//   trackir-mac check [options]
-//   trackir-mac recenter
+//   sightline list
+//   sightline extract-fpga <TrackIR5.exe> [out-dir]
+//   sightline run [options]
+//   sightline check [options]
+//   sightline recenter
 #include "app/engine.hpp"
 #include "app/resources.hpp"
 #include "app/settings.hpp"
@@ -51,16 +51,16 @@ void usage()
 {
     std::puts(
         "usage:\n"
-        "  trackir-mac list                         list NaturalPoint USB devices\n"
-        "  trackir-mac extract-fpga <TrackIR5.exe> [dir]\n"
+        "  sightline list                         list NaturalPoint USB devices\n"
+        "  sightline extract-fpga <TrackIR5.exe> [dir]\n"
         "                                           copy FPGA images/keys (and TrackIR's profiles) from your own\n"
         "                                           TrackIR 5.5.3 install\n"
-        "  trackir-mac run [options]                track and publish the head pose\n"
-        "  trackir-mac check [options]              guided test of axis directions, distance and jitter\n"
-        "  trackir-mac recenter                     recentre a running tracker\n"
-        "  trackir-mac parse-dump <file>            decode packets saved with --dump (one hex packet per line)\n"
+        "  sightline run [options]                track and publish the head pose\n"
+        "  sightline check [options]              guided test of axis directions, distance and jitter\n"
+        "  sightline recenter                     recentre a running tracker\n"
+        "  sightline parse-dump <file>            decode packets saved with --dump (one hex packet per line)\n"
         "\n"
-        "Defaults come from ~/Library/Application Support/TrackIR-macOS/settings.ini (written by the menu-bar\n"
+        "Defaults come from ~/Library/Application Support/Sightline/settings.ini (written by the menu-bar\n"
         "app and by `check`); options override them for one run. The command line always uses the TrackIR\n"
         "camera; AirPods head tracking is in the menu-bar app.\n"
         "\n"
@@ -447,7 +447,7 @@ int cmdCheck(RunOptions opt)
     double noise[6];
     auto rest = capture(engine, 3000, noise);
     if (!rest) {
-        std::puts("Lost the clip while holding still. Run `trackir-mac check` again.");
+        std::puts("Lost the clip while holding still. Run `sightline check` again.");
         return finish(1);
     }
     EngineStatus st = engine.status();
@@ -537,7 +537,7 @@ int cmdCheck(RunOptions opt)
         Settings updated = Settings::load();
         updated.axisSign = signs;
         updated.focalScale = focalScale;
-        std::puts(updated.save() ? "Saved. `trackir-mac run` and the menu-bar app use it from now on." : "Could not save.");
+        std::puts(updated.save() ? "Saved. `sightline run` and the menu-bar app use it from now on." : "Could not save.");
     }
     return finish(problems ? 1 : 0);
 }

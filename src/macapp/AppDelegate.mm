@@ -140,13 +140,13 @@ static OSStatus onHotKey(EventHandlerCallRef, EventRef event, void* context)
 
 - (void)applicationDidFinishLaunching:(NSNotification*)note
 {
-    signal(SIGUSR1, SIG_IGN);  // older `trackir-mac recenter` builds signal the bridge owner
+    signal(SIGUSR1, SIG_IGN);  // older `sightline recenter` builds signal the bridge owner
     _settings = Settings::load();
     _settingsMtime = [self settingsModificationTime];
     [self loadProfileFromSettings];
 
     _statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-    _statusItem.button.toolTip = @"TrackIR for macOS";
+    _statusItem.button.toolTip = @"Sightline";
     [self buildMenu];
     [self setSymbol:@"video.slash"];
 
@@ -226,7 +226,8 @@ static OSStatus onHotKey(EventHandlerCallRef, EventRef event, void* context)
     if (Engine* e = _host.engine()) {
         e->setSmoothing(_settings.smoothing);
         e->setAxisSigns(_settings.axisSign);
-        e->setAirPodsTuning(_settings.airpodsAxisSign, _settings.airpodsDrift, _settings.airpodsNeckModel);
+        e->setAirPodsTuning(_settings.airpodsAxisSign, _settings.airpodsDrift, _settings.airpodsNeckModel,
+                             _settings.airpodsLearnBias, _settings.airpodsDriftLog);
     }
     if (restart && _trackingOn) {
         bool paused = _host.engine() && _host.engine()->paused();
@@ -357,7 +358,7 @@ static OSStatus onHotKey(EventHandlerCallRef, EventRef event, void* context)
     [menu addItem:[NSMenuItem separatorItem]];
     _loginItem = [self item:@"Open at Login" action:@selector(toggleLogin:)];
     [menu addItem:_loginItem];
-    NSMenuItem* quit = [[NSMenuItem alloc] initWithTitle:@"Quit TrackIR for macOS" action:@selector(terminate:)
+    NSMenuItem* quit = [[NSMenuItem alloc] initWithTitle:@"Quit Sightline" action:@selector(terminate:)
                                            keyEquivalent:@"q"];
     [menu addItem:quit];
     _statusItem.menu = menu;
@@ -575,17 +576,17 @@ static OSStatus onHotKey(EventHandlerCallRef, EventRef event, void* context)
 - (void)runAxisCheck:(id)sender
 {
     NSString* cli = [[NSBundle mainBundle].executablePath.stringByDeletingLastPathComponent
-        stringByAppendingPathComponent:@"trackir-mac"];
+        stringByAppendingPathComponent:@"sightline"];
     if (![[NSFileManager defaultManager] isExecutableFileAtPath:cli]) {
-        [self alert:@"trackir-mac not found" info:@"Rebuild the app with `make app`."];
+        [self alert:@"sightline not found" info:@"Rebuild the app with `make app`."];
         return;
     }
     _trackingOn = NO;
     _host.stop();
     [self updateMenuState];
-    NSString* script = [NSTemporaryDirectory() stringByAppendingPathComponent:@"TrackIR-axis-check.command"];
+    NSString* script = [NSTemporaryDirectory() stringByAppendingPathComponent:@"Sightline-axis-check.command"];
     NSString* body = [NSString stringWithFormat:@"#!/bin/sh\nclear\n'%@' check\necho\necho 'Done. Switch "
-                                                @"Tracking back on in the TrackIR menu. You can close this window.'\n",
+                                                @"Tracking back on in the Sightline menu. You can close this window.'\n",
                                                 [cli stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
     [body writeToFile:script atomically:YES encoding:NSUTF8StringEncoding error:nil];
     chmod(script.fileSystemRepresentation, 0755);
@@ -651,16 +652,16 @@ static OSStatus onHotKey(EventHandlerCallRef, EventRef event, void* context)
     if ([name isEqualToString:_lastSymbol])
         return;
     _lastSymbol = name;
-    NSImage* image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:@"TrackIR"];
+    NSImage* image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:@"Sightline"];
     if (!image)  // symbol missing from this macOS version
-        image = [NSImage imageWithSystemSymbolName:@"headphones" accessibilityDescription:@"TrackIR"];
+        image = [NSImage imageWithSystemSymbolName:@"headphones" accessibilityDescription:@"Sightline"];
     [image setTemplate:YES];
     _statusItem.button.image = image;
 }
 
 - (void)tick
 {
-    // `trackir-mac check` (or a text editor) changed settings.ini: pick it up.
+    // `sightline check` (or a text editor) changed settings.ini: pick it up.
     struct timespec m = [self settingsModificationTime];
     if (m.tv_sec != _settingsMtime.tv_sec || m.tv_nsec != _settingsMtime.tv_nsec) {
         _settingsMtime = m;
