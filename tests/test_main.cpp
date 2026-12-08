@@ -5,9 +5,11 @@
 #include "common/np_shared.h"
 #include "common/tir_bridge.h"
 #include "motion/headphone_pose.hpp"
+#include "net/udp_receiver.hpp"
 #include "output/filter.hpp"
 #include "output/np_bridge.hpp"
 #include "output/profile.hpp"
+#include "output/udp_sender.hpp"
 #include "protocol/camera.hpp"
 #include "protocol/frame.hpp"
 #include "protocol/secure_codec.hpp"
@@ -27,7 +29,10 @@
 #include <string>
 #include <vector>
 
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -720,7 +725,124 @@ static void testSettingsFile()
     CHECK(missing.source == HeadSource::TrackIR && missing.hotkeySource == "none" && missing.airpodsDrift == 0);
     CHECK(missing.airpodsLearnBias && !missing.airpodsDriftLog);
     CHECK(!missing.airpodsNeckModel);
+    CHECK(missing.networkPort == 4242 && !missing.networkAnyInterface && missing.networkAxisSign[5] == 1);
+
+    s.source = HeadSource::Network;
+    s.networkPort = 5000;
+    s.networkAnyInterface = true;
+    s.networkAxisSign = {{-1, 1, 1, 1, -1, 1}};
+    CHECK(s.save(path));
+    Settings n = Settings::load(path);
+    CHECK(n.source == HeadSource::Network && n.networkPort == 5000 && n.networkAnyInterface);
+    CHECK(n.networkAxisSign == s.networkAxisSign);
+    {
+        std::ofstream bad(path);
+        bad << "network_port = 70000\n";
+    }
+    CHECK(Settings::load(path).networkPort == 4242);
     unlink(path);
+}
+
+static void testOpentrackInput()
+{
+    // Packet: six doubles x, y, z, yaw, pitch, roll.
+    double v[6] = {1.5, -2, 3, 20, -10, 5};
+    HeadPose p;
+    CHECK(parseOpentrackPacket(v, sizeof v, p));
+    CHECK(p.x == 1.5 && p.y == -2 && p.z == 3 && p.yaw == 20 && p.pitch == -10 && p.roll == 5);
+    CHECK(!parseOpentrackPacket(v, sizeof v - 1, p));
+    unsigned char longer[56] = {};
+    CHECK(!parseOpentrackPacket(longer, sizeof longer, p));
+    double nan[6] = {0, 0, 0, std::nan(""), 0, 0};
+    CHECK(!parseOpentrackPacket(nan, sizeof nan, p));
+    double wild[6] = {0, 0, 0, 0, 400, 0};
+    CHECK(!parseOpentrackPacket(wild, sizeof wild, p));
+    double far[6] = {5000, 0, 0, 0, 0, 0};
+    CHECK(!parseOpentrackPacket(far, sizeof far, p));
+
+    // Centring: the first pose is the centre; yaw and roll wrap across ±180.
+    NetworkTracker t;
+    HeadPose a;
+    a.yaw = 170;
+    a.pitch = 5;
+    a.roll = -175;
+    a.x = 2;
+    a.z = -1;
+    HeadPose c = t.update(a);
+    CHECK_NEAR(c.yaw, 0, 1e-9);
+    CHECK_NEAR(c.pitch, 0, 1e-9);
+    CHECK_NEAR(c.x, 0, 1e-9);
+    HeadPose b = a;
+    b.yaw = -170;  // 20° further left, across the ±180 seam
+    b.roll = 175;  // 10° the other way across the seam
+    b.pitch = 15;
+    b.x = 5;
+    c = t.update(b);
+    CHECK_NEAR(c.yaw, 20, 1e-9);
+    CHECK_NEAR(c.roll, -10, 1e-9);
+    CHECK_NEAR(c.pitch, 10, 1e-9);
+    CHECK_NEAR(c.x, 3, 1e-9);
+    t.recenter();
+    c = t.update(b);
+    CHECK_NEAR(c.yaw, 0, 1e-9);
+    CHECK_NEAR(c.x, 0, 1e-9);
+    c = t.update(a);
+    CHECK_NEAR(c.yaw, -20, 1e-9);
+
+    CHECK(isThisMachine("127.0.0.1") && isThisMachine("localhost") && isThisMachine("::1"));
+    CHECK(!isThisMachine("203.0.113.7"));
+    for (const auto& addr : localAddresses())
+        CHECK(isThisMachine(addr) && addr.rfind("127.", 0) != 0);
+
+    // A real round trip over localhost: UdpSender (Sightline's own opentrack output) into UdpReceiver.
+    int port = 40000 + int(getpid() % 20000);
+    UdpReceiver rx;
+    std::string error;
+    if (!rx.open(port, false, error)) {
+        std::printf("  (skipping the socket test: %s)\n", error.c_str());
+        return;
+    }
+    CHECK(rx.isOpen() && rx.port() == port);
+    HeadPose got;
+    CHECK(rx.receive(got, std::chrono::milliseconds(0)) == 0);  // nothing sent yet
+    UdpSender tx;
+    CHECK(tx.open("127.0.0.1", port, error));
+    HeadPose sent;
+    sent.yaw = 12.5;
+    sent.pitch = -3;
+    sent.roll = 1;
+    sent.x = 4;
+    sent.y = -5;
+    sent.z = 6;
+    tx.send(sent);
+    sent.yaw = 13;  // the newest packet wins
+    tx.send(sent);
+    int count = 0;
+    for (int i = 0; i < 20 && count < 2; i++)
+        count += rx.receive(got, std::chrono::milliseconds(50));
+    CHECK(count == 2);
+    CHECK(got.yaw == 13 && got.pitch == -3 && got.roll == 1 && got.x == 4 && got.y == -5 && got.z == 6);
+    CHECK(rx.lastSender() == "127.0.0.1");
+
+    // A packet of the wrong size is counted and ignored.
+    int raw = socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(uint16_t(port));
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const char junk[10] = "not pose";
+    sendto(raw, junk, sizeof junk, 0, reinterpret_cast<sockaddr*>(&to), sizeof to);
+    close(raw);
+    HeadPose untouched = got;
+    int junkCount = 0;
+    for (int i = 0; i < 20 && rx.rejected() == 0; i++)
+        junkCount += rx.receive(untouched, std::chrono::milliseconds(50));
+    CHECK(junkCount == 0 && rx.rejected() == 1 && untouched.yaw == 13);
+
+    // The port is taken: a second receiver cannot listen and says why.
+    UdpReceiver second;
+    CHECK(!second.open(port, false, error) && error.find("cannot listen") != std::string::npos);
+    CHECK(!second.open(0, false, error));
 }
 
 // AirPods body frame: x right, y forward, z up.
@@ -1015,6 +1137,7 @@ int main()
         {"neck model", testNeckModel},
         {"TrackIR scaling", testTrackIRScaling},
         {"NPClient bridge", testNpBridge},
+        {"opentrack input", testOpentrackInput},
     };
     for (const auto& t : tests) {
         int before = gFailures;

@@ -1,5 +1,7 @@
-// Settings: camera/clip, per-axis curves (TrackIR profile format), outputs and hotkeys.
+// Settings: camera/clip, AirPods, opentrack input, per-axis curves (TrackIR profile format), outputs and hotkeys.
 #import "MacApp.h"
+
+#include "net/udp_receiver.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -231,6 +233,15 @@ static NSString* ns(const std::string& s)
     NSTextField* _apDriftValue;
     NSButton* _apLearnBias;
     NSButton* _apDriftLog;
+    // opentrack / phone
+    NSPopUpButton* _netSource;
+    NSTextField* _netPort;
+    NSButton* _netLan;
+    NSTextField* _netAddress;
+    NSButton* _netInvert[6];
+    NSTextField* _netStatus;
+    NSTextField* _netLoopWarning;
+    CFAbsoluteTime _netAddressTime;
 }
 
 static NSTextField* label(NSString* text)
@@ -288,8 +299,12 @@ static NSView* padded(NSView* content)
     NSTabViewItem* airpods = [[NSTabViewItem alloc] initWithIdentifier:@"airpods"];
     airpods.label = @"AirPods";
     airpods.view = [self buildAirPods];
+    NSTabViewItem* network = [[NSTabViewItem alloc] initWithIdentifier:@"network"];
+    network.label = @"opentrack / Phone";
+    network.view = [self buildNetwork];
     [tabs addTabViewItem:general];
     [tabs addTabViewItem:airpods];
+    [tabs addTabViewItem:network];
     [tabs addTabViewItem:curves];
     [tabs addTabViewItem:output];
     w.contentView = tabs;
@@ -336,12 +351,25 @@ static NSView* padded(NSView* content)
     return padded(grid);
 }
 
+// The head tracker choice, on the AirPods and the opentrack tabs. Item tags are HeadSource values.
+- (NSPopUpButton*)sourcePopup
+{
+    NSPopUpButton* p = [[NSPopUpButton alloc] init];
+    NSString* const titles[4] = {@"TrackIR 5 camera", @"AirPods", @"opentrack / phone (UDP)",
+                                 @"Automatic: TrackIR, then AirPods, then opentrack"};
+    const HeadSource tags[4] = {HeadSource::TrackIR, HeadSource::AirPods, HeadSource::Network, HeadSource::Auto};
+    for (int i = 0; i < 4; i++) {
+        [p addItemWithTitle:titles[i]];
+        p.lastItem.tag = int(tags[i]);
+    }
+    p.target = self;
+    p.action = @selector(changed:);
+    return p;
+}
+
 - (NSView*)buildAirPods
 {
-    _source = [[NSPopUpButton alloc] init];
-    [_source addItemsWithTitles:@[ @"TrackIR 5 camera", @"AirPods", @"Automatic: TrackIR when plugged in, else AirPods" ]];
-    _source.target = self;
-    _source.action = @selector(changed:);
+    _source = [self sourcePopup];
     NSString* const names[3] = {@"Invert yaw (turn)", @"Invert pitch (nod)", @"Invert roll (tilt)"};
     for (int i = 0; i < 3; i++)
         _apInvert[i] = [NSButton checkboxWithTitle:names[i] target:self action:@selector(changed:)];
@@ -360,7 +388,7 @@ static NSView* padded(NSView* content)
         @[ label(@"Head tracker:"), _source ],
         @[ [NSGridCell emptyContentView],
            note(@"Also in the menu-bar menu, and on a key of your choice (Output & Keys). The profile, smoothing "
-                @"and every output (X-Plane, Wine games, opentrack) work the same with either tracker.") ],
+                @"and every output (X-Plane, Wine games, opentrack) work the same with every tracker.") ],
         @[ label(@"Directions:"), [NSStackView stackViewWithViews:@[ _apInvert[0], _apInvert[1], _apInvert[2] ]] ],
         @[ [NSGridCell emptyContentView],
            note(@"Tick one if that axis moves the wrong way (watch the Live View). AirPods measure rotation only: "
@@ -381,6 +409,90 @@ static NSView* padded(NSView* content)
     grid.rowSpacing = 10;
     grid.columnSpacing = 10;
     return padded(grid);
+}
+
+- (NSView*)buildNetwork
+{
+    _netSource = [self sourcePopup];
+    _netPort = [NSTextField textFieldWithString:@"4242"];
+    _netPort.target = self;
+    _netPort.action = @selector(changed:);
+    [_netPort.widthAnchor constraintEqualToConstant:70].active = YES;
+    _netLan = [NSButton checkboxWithTitle:@"Accept data from other devices (a phone on the same Wi-Fi)" target:self
+                                   action:@selector(changed:)];
+    _netAddress = [NSTextField labelWithString:@""];
+    _netAddress.selectable = YES;
+    _netAddress.font = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular];
+    NSString* const names[6] = {@"Invert yaw", @"Invert pitch", @"Invert roll", @"Invert X", @"Invert Y", @"Invert Z"};
+    for (int i = 0; i < 6; i++)
+        _netInvert[i] = [NSButton checkboxWithTitle:names[i] target:self action:@selector(changed:)];
+    NSStackView* rotation = [NSStackView stackViewWithViews:@[ _netInvert[0], _netInvert[1], _netInvert[2] ]];
+    NSStackView* position = [NSStackView stackViewWithViews:@[ _netInvert[3], _netInvert[4], _netInvert[5] ]];
+    NSStackView* directions = [NSStackView stackViewWithViews:@[ rotation, position ]];
+    directions.orientation = NSUserInterfaceLayoutOrientationVertical;
+    directions.alignment = NSLayoutAttributeLeading;
+    _netStatus = [NSTextField wrappingLabelWithString:@""];
+    _netStatus.preferredMaxLayoutWidth = 440;
+    _netLoopWarning = note(@"The opentrack output (Output & Keys) sends to this same port on this Mac. Sightline "
+                           @"turns that output off while this tracker is in use, and Automatic will not listen for "
+                           @"opentrack data. Give one of them another port.");
+    _netLoopWarning.textColor = NSColor.systemOrangeColor;
+
+    NSGridView* grid = [NSGridView gridViewWithViews:@[
+        @[ label(@"Head tracker:"), _netSource ],
+        @[ [NSGridCell emptyContentView],
+           note(@"Uses opentrack’s “UDP over network” data: from a phone app such as SmoothTrack, from opentrack on "
+                @"another computer, or from anything else that sends the same data.") ],
+        @[ label(@"Port:"), _netPort ],
+        @[ label(@"Other devices:"), _netLan ],
+        @[ label(@"This Mac’s address:"), _netAddress ],
+        @[ [NSGridCell emptyContentView],
+           note(@"In the phone app or in opentrack, send to this address and port. The first time, macOS may ask "
+                @"whether Sightline may accept incoming connections or find devices on your network: click Allow.") ],
+        @[ label(@"Directions:"), directions ],
+        @[ [NSGridCell emptyContentView],
+           note(@"Tick one if that axis moves the wrong way (watch the Live View). Recenter sets the centre here, so "
+                @"you do not need to reach for the phone.") ],
+        @[ label(@"Status:"), _netStatus ],
+        @[ [NSGridCell emptyContentView], _netLoopWarning ],
+    ]];
+    grid.rowSpacing = 10;
+    grid.columnSpacing = 10;
+    return padded(grid);
+}
+
+- (void)updateNetworkLabels
+{
+    Settings s = [_controller settings];
+    if (!s.networkAnyInterface) {
+        _netAddress.stringValue = [NSString stringWithFormat:@"127.0.0.1:%d (this Mac only)", s.networkPort];
+    } else {
+        NSMutableArray* list = [NSMutableArray array];
+        for (const auto& a : localAddresses())
+            [list addObject:[NSString stringWithFormat:@"%@:%d", ns(a), s.networkPort]];
+        _netAddress.stringValue = list.count ? [list componentsJoinedByString:@"   "] : @"Not connected to a network";
+    }
+    _netAddressTime = CFAbsoluteTimeGetCurrent();
+    _netLoopWarning.hidden = !(s.udp && s.udpPort == s.networkPort && isThisMachine(s.udpHost));
+}
+
+- (void)updateNetworkStatus
+{
+    Settings settings = [_controller settings];
+    EngineStatus s = [_controller currentStatus];
+    using State = EngineStatus::State;
+    NSString* text;
+    if (s.state == State::Stopped)
+        text = @"Tracking is off.";
+    else if (s.source == HeadSource::Network && s.state == State::Streaming)
+        text = [NSString stringWithFormat:@"Receiving %u Hz, %@.", s.framesPerSecond, ns(s.message)];
+    else if (s.source == HeadSource::Network)
+        text = ns(s.message);
+    else if (settings.source == HeadSource::Auto)
+        text = @"Standing by: Automatic switches to it when neither the TrackIR nor AirPods are tracking.";
+    else
+        text = @"Not in use: choose “opentrack / phone (UDP)” above.";
+    _netStatus.stringValue = text;
 }
 
 - (NSView*)buildCurves
@@ -468,7 +580,12 @@ static NSView* padded(NSView* content)
     [_keySource selectItemWithTitle:ns(s.hotkeySource)];
     if (!_keySource.selectedItem)
         [_keySource selectItemAtIndex:0];
-    [_source selectItemAtIndex:s.source == HeadSource::Auto ? 2 : s.source == HeadSource::AirPods ? 1 : 0];
+    [_source selectItemWithTag:int(s.source)];
+    [_netSource selectItemWithTag:int(s.source)];
+    _netPort.integerValue = s.networkPort;
+    _netLan.state = s.networkAnyInterface ? NSControlStateValueOn : NSControlStateValueOff;
+    for (int i = 0; i < 6; i++)
+        _netInvert[i].state = s.networkAxisSign[size_t(i)] < 0 ? NSControlStateValueOn : NSControlStateValueOff;
     _apNeck.state = s.airpodsNeckModel ? NSControlStateValueOn : NSControlStateValueOff;
     for (int i = 0; i < 3; i++)
         _apInvert[i].state = s.airpodsAxisSign[size_t(i)] < 0 ? NSControlStateValueOn : NSControlStateValueOff;
@@ -482,6 +599,8 @@ static NSView* padded(NSView* content)
     [signs appendFormat:@" lens ×%.3f", s.focalScale];
     _signs.stringValue = signs;
     [self updateLabels];
+    [self updateNetworkLabels];
+    [self updateNetworkStatus];
     [self loadAxis];
 }
 
@@ -513,6 +632,9 @@ static NSView* padded(NSView* content)
     const double v[6] = {s.measured.yaw, s.measured.pitch, s.measured.roll, s.measured.x, s.measured.y, s.measured.z};
     _curveView.liveInput = v[_axis];
     _curveView.needsDisplay = YES;
+    [self updateNetworkStatus];
+    if (CFAbsoluteTimeGetCurrent() - _netAddressTime > 2)  // Wi-Fi may have changed
+        [self updateNetworkLabels];
 }
 
 - (void)axisPicked:(id)sender
@@ -578,8 +700,16 @@ static NSView* padded(NSView* content)
     s.hotkeyRecenter = _keyRecenter.titleOfSelectedItem.UTF8String ?: "none";
     s.hotkeyPause = _keyPause.titleOfSelectedItem.UTF8String ?: "none";
     s.hotkeySource = _keySource.titleOfSelectedItem.UTF8String ?: "none";
-    NSInteger source = _source.indexOfSelectedItem;
-    s.source = source == 2 ? HeadSource::Auto : source == 1 ? HeadSource::AirPods : HeadSource::TrackIR;
+    // The two tracker menus show the same setting: take the one that was used and copy it to the other.
+    NSPopUpButton* source = sender == _netSource ? _netSource : _source;
+    s.source = HeadSource(source.selectedTag);
+    [(source == _netSource ? _source : _netSource) selectItemWithTag:source.selectedTag];
+    int port = _netPort.intValue;
+    s.networkPort = port > 0 && port < 65536 ? port : 4242;
+    _netPort.integerValue = s.networkPort;
+    s.networkAnyInterface = _netLan.state == NSControlStateValueOn;
+    for (int i = 0; i < 6; i++)
+        s.networkAxisSign[size_t(i)] = _netInvert[i].state == NSControlStateValueOn ? -1 : 1;
     s.airpodsNeckModel = _apNeck.state == NSControlStateValueOn;
     for (int i = 0; i < 3; i++)
         s.airpodsAxisSign[size_t(i)] = _apInvert[i].state == NSControlStateValueOn ? -1 : 1;
@@ -589,6 +719,7 @@ static NSView* padded(NSView* content)
     s.airpodsDriftLog = _apDriftLog.state == NSControlStateValueOn;
     [_controller applySettings:s];
     [self updateLabels];
+    [self updateNetworkLabels];
 }
 
 @end

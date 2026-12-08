@@ -26,6 +26,7 @@ CORE_SRC := src/common/np_shared.c \
             src/protocol/secure_camera.cpp src/protocol/classic_camera.cpp \
             src/vision/blobs.cpp src/vision/pose.cpp src/motion/headphone_pose.cpp \
             src/output/profile.cpp src/output/filter.cpp src/output/np_bridge.cpp src/output/udp_sender.cpp \
+            src/net/udp_receiver.cpp \
             src/app/resources.cpp src/app/settings.cpp
 ENGINE_SRC := src/app/engine.cpp src/usb/iousbhost_link.mm src/motion/headphone_motion.mm
 APP_SRC  := src/app/main.cpp $(ENGINE_SRC)
