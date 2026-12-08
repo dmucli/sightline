@@ -67,6 +67,7 @@ Settings Settings::load(const std::string& path)
             if (key == "source")
                 s.source = value == "airpods" ? HeadSource::AirPods
                          : value == "auto"    ? HeadSource::Auto
+                         : value == "network" ? HeadSource::Network
                                               : HeadSource::TrackIR;
             else if (key == "profile") s.profile = value;
             else if (key == "smoothing") s.smoothing = std::clamp(std::stod(value), 0.0, 0.95);
@@ -103,6 +104,17 @@ Settings Settings::load(const std::string& path)
             else if (key == "airpods_learn_bias") s.airpodsLearnBias = std::stoi(value) != 0;
             else if (key == "airpods_drift_log") s.airpodsDriftLog = std::stoi(value) != 0;
             else if (key == "airpods_neck_model") s.airpodsNeckModel = value == "1" || value == "on" || value == "true";
+            else if (key == "network_port") {
+                int port = std::stoi(value);
+                if (port > 0 && port < 65536)
+                    s.networkPort = port;
+            }
+            else if (key == "network_lan") s.networkAnyInterface = value == "1" || value == "on" || value == "true";
+            else if (key == "network_axis_sign") {
+                auto v = numbers(value);
+                for (size_t i = 0; i < v.size() && i < 6; i++)
+                    s.networkAxisSign[i] = v[i] < 0 ? -1 : 1;
+            }
         } catch (...) {
             // keep the default for a malformed value
         }
@@ -121,14 +133,20 @@ bool Settings::save(const std::string& path) const
         if (!f)
             return false;
         double clip[2] = {clipLeg, clipBase}, piv[3] = {pivot.x, pivot.y, pivot.z};
-        double signs[6], airpodsSigns[3];
-        for (int i = 0; i < 6; i++)
+        double signs[6], airpodsSigns[3], networkSigns[6];
+        for (int i = 0; i < 6; i++) {
             signs[i] = axisSign[size_t(i)];
+            networkSigns[i] = networkAxisSign[size_t(i)];
+        }
         for (int i = 0; i < 3; i++)
             airpodsSigns[i] = airpodsAxisSign[size_t(i)];
         f << "# sightline settings (edited by the menu-bar app and `sightline check`)\n"
           << "source = "
-          << (source == HeadSource::AirPods ? "airpods" : source == HeadSource::Auto ? "auto" : "trackir") << "\n"
+          << (source == HeadSource::AirPods   ? "airpods"
+              : source == HeadSource::Auto    ? "auto"
+              : source == HeadSource::Network ? "network"
+                                              : "trackir")
+          << "\n"
           << "profile = " << profile << "\n"
           << "smoothing = " << smoothing << "\n"
           << "clip_type = " << (clipType == ClipType::TrackClipPro ? "pro" : "clip") << "\n"
@@ -150,7 +168,10 @@ bool Settings::save(const std::string& path) const
           << "airpods_drift = " << airpodsDrift << "\n"
           << "airpods_learn_bias = " << (airpodsLearnBias ? 1 : 0) << "\n"
           << "airpods_drift_log = " << (airpodsDriftLog ? 1 : 0) << "\n"
-          << "airpods_neck_model = " << (airpodsNeckModel ? 1 : 0) << "\n";
+          << "airpods_neck_model = " << (airpodsNeckModel ? 1 : 0) << "\n"
+          << "network_port = " << networkPort << "\n"
+          << "network_lan = " << (networkAnyInterface ? 1 : 0) << "\n"
+          << "network_axis_sign = " << joinNumbers(networkSigns, 6) << "\n";
         if (!f)
             return false;
     }

@@ -1,6 +1,7 @@
 // The tracking loop of RunTrackingFrameLoop (00497120), shared by the CLI, `check` and the menu-bar app:
 // camera -> blobs -> pose -> recentre -> axis corrections -> smoothing -> profile -> outputs.
-// With Settings::source = AirPods, the headphones' attitude replaces the camera steps (rotation only).
+// With Settings::source = AirPods, the headphones' attitude replaces the camera steps (rotation only); with Network,
+// opentrack "UDP over network" packets from opentrack or a phone app do.
 #pragma once
 
 #include "app/settings.hpp"
@@ -28,19 +29,20 @@ struct EngineOptions {
 
 struct EngineStatus {
     // For AirPods: NoCamera = not connected, Connecting = connected but no motion data yet.
+    // For Network: NoCamera = no data yet, Connecting = data stopped for a moment, Failed = cannot use the port.
     enum class State { Starting, NoCamera, Connecting, Streaming, Failed, Stopped };
     HeadSource source = HeadSource::TrackIR;  // the tracker in use (never Auto)
     State state = State::Starting;
     std::string message;          // camera name / error text
     std::string cameraState;      // driver state machine, e.g. "streaming"
-    unsigned framesPerSecond = 0, posesPerSecond = 0;  // AirPods: motion samples per second
+    unsigned framesPerSecond = 0, posesPerSecond = 0;  // AirPods: motion samples per second; Network: packets
     std::vector<Blob> blobs;      // last frame, heaviest first (at most 16)
     int sensorWidth = 640, sensorHeight = 480;
-    bool clipVisible = false;     // AirPods: motion data is arriving
+    bool clipVisible = false;     // AirPods, Network: data is arriving
     bool paused = false;
     double distanceCm = 0;        // clip centre to camera
-    HeadPose measured;            // centred, before axis corrections (AirPods: after its Invert boxes), smoothing
-                                  // and profile
+    HeadPose measured;            // centred, before axis corrections (AirPods, Network: after their Invert boxes),
+                                  // smoothing and profile
     HeadPose output;              // what the outputs receive
     uint64_t poseCounter = 0;     // increments with every solved pose
 };
@@ -63,6 +65,7 @@ public:
     void setAxisSigns(const std::array<int, 6>& signs);
     void setAirPodsTuning(const std::array<int, 3>& signs, double driftDegPerSecond, bool neckModel, bool learnBias,
                           bool driftLog);
+    void setNetworkSigns(const std::array<int, 6>& signs);
 
     EngineStatus status() const;
 
@@ -76,7 +79,8 @@ public:
 
 private:
     int runCamera(class NpBridge& bridge, class UdpSender& udp);
-    int runAirPods(class NpBridge& bridge, class UdpSender& udp);
+    int runAirPods(class NpBridge& bridge, class UdpSender& udp, class UdpReceiver& receiver);
+    int runNetwork(class NpBridge& bridge, class UdpSender& udp, class UdpReceiver& receiver);
     bool cameraConnected() const;  // a supported TrackIR camera is plugged in
     void setState(EngineStatus::State state, const std::string& message);
 
@@ -90,6 +94,9 @@ private:
     std::array<int, 3> airpodsSign_;
     double airpodsDrift_;
     bool airpodsNeck_, airpodsLearnBias_, airpodsDriftLog_;
+    std::array<int, 6> networkSign_;
+    // Automatic: the tracker a loop handed over to (Auto = none); engine thread only.
+    HeadSource autoNext_ = HeadSource::Auto;
     bool outputChanged_ = false;
 };
 

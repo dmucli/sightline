@@ -3,6 +3,7 @@
 #include "app/resources.hpp"
 #include "common/tir_bridge.h"
 #include "motion/headphone_motion.hpp"
+#include "net/udp_receiver.hpp"
 #include "output/filter.hpp"
 #include "output/np_bridge.hpp"
 #include "output/udp_sender.hpp"
@@ -118,9 +119,11 @@ Engine::Engine(EngineOptions options)
       airpodsDrift_(options_.settings.airpodsDrift),
       airpodsNeck_(options_.settings.airpodsNeckModel),
       airpodsLearnBias_(options_.settings.airpodsLearnBias),
-      airpodsDriftLog_(options_.settings.airpodsDriftLog)
+      airpodsDriftLog_(options_.settings.airpodsDriftLog),
+      networkSign_(options_.settings.networkAxisSign)
 {
-    status_.source = options_.settings.source == HeadSource::AirPods ? HeadSource::AirPods : HeadSource::TrackIR;
+    HeadSource source = options_.settings.source;
+    status_.source = source == HeadSource::Auto ? HeadSource::TrackIR : source;
 }
 
 Engine::~Engine() = default;
@@ -171,6 +174,13 @@ void Engine::setAirPodsTuning(const std::array<int, 3>& signs, double driftDegPe
     outputChanged_ = true;
 }
 
+void Engine::setNetworkSigns(const std::array<int, 6>& signs)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    networkSign_ = signs;
+    outputChanged_ = true;
+}
+
 EngineStatus Engine::status() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -207,10 +217,27 @@ int Engine::run()
                               [this](bool on) { log(on ? "game started data transmission" : "game stopped data transmission"); }});
         }
     }
-    UdpSender udp;
     const Settings& s = options_.settings;
+    const bool automatic = s.source == HeadSource::Auto;
+    // opentrack output sent to this Mac on the input port would come straight back in as input.
+    const bool outputLoops = s.udp && s.udpPort == s.networkPort && isThisMachine(s.udpHost);
+    UdpReceiver receiver;
+    if (s.source == HeadSource::Network || (automatic && !outputLoops)) {
+        if (receiver.open(s.networkPort, s.networkAnyInterface, error))
+            log("opentrack input: listening on " +
+                (s.networkAnyInterface ? "port " + std::to_string(s.networkPort) + " (this Mac and other devices)"
+                                       : "127.0.0.1:" + std::to_string(s.networkPort) + " (this Mac only)"));
+        else
+            log("opentrack input: " + error);
+    } else if (automatic) {
+        log("opentrack input is off in Automatic: the opentrack output sends to the same port on this Mac");
+    }
+    UdpSender udp;
     if (s.udp) {
-        if (udp.open(s.udpHost, s.udpPort, error))
+        if (s.source == HeadSource::Network && outputLoops)
+            log("opentrack output is off: it would send to Sightline's own opentrack input (port " +
+                std::to_string(s.networkPort) + ")");
+        else if (udp.open(s.udpHost, s.udpPort, error))
             log("opentrack UDP: " + s.udpHost + ":" + std::to_string(s.udpPort));
         else
             log("UDP disabled: " + error);
@@ -221,8 +248,21 @@ int Engine::run()
     while (!stop_) {
         if (Clock::now() - lastAttempt >= std::chrono::seconds(1)) {
             lastAttempt = Clock::now();
-            bool airpods = s.source == HeadSource::AirPods || (s.source == HeadSource::Auto && !cameraConnected());
-            result = airpods ? runAirPods(bridge, udp) : runCamera(bridge, udp);
+            HeadSource use = s.source;
+            // Automatic: the camera if plugged in, else AirPods (which hand over to opentrack data when they send
+            // nothing), or straight to opentrack data when a loop handed over or this Mac cannot use AirPods.
+            if (automatic) {
+                if (cameraConnected())
+                    use = HeadSource::TrackIR;
+                else if (receiver.isOpen() && (autoNext_ == HeadSource::Network || !HeadphoneMotion::supported()))
+                    use = HeadSource::Network;
+                else
+                    use = HeadSource::AirPods;
+                autoNext_ = HeadSource::Auto;
+            }
+            result = use == HeadSource::AirPods   ? runAirPods(bridge, udp, receiver)
+                   : use == HeadSource::Network ? runNetwork(bridge, udp, receiver)
+                                                : runCamera(bridge, udp);
             if (!options_.waitForCamera || stop_)
                 break;
         }
@@ -434,7 +474,7 @@ int Engine::runCamera(NpBridge& bridge, UdpSender& udp)
 // AirPods: CoreMotion delivers the headphones' attitude at about 25 Hz. The loop ticks at about 100 Hz and feeds the
 // latest sample to the adaptive filter each tick, so the view glides between samples instead of moving in 25 Hz steps.
 // The outputs are the same as for the camera, so the X-Plane plugin, Wine games and opentrack need no changes.
-int Engine::runAirPods(NpBridge& bridge, UdpSender& udp)
+int Engine::runAirPods(NpBridge& bridge, UdpSender& udp, UdpReceiver& receiver)
 {
     using State = EngineStatus::State;
     State shownState = State::Starting;
@@ -523,9 +563,14 @@ int Engine::runAirPods(NpBridge& bridge, UdpSender& udp)
     int jumpsLogged = 0;
     unsigned retries = 0;
     auto since = [&](Clock::time_point t) { return std::chrono::duration<double>(t - start).count(); };
+    // Automatic: opentrack data takes over when the AirPods have sent nothing for 2 s.
+    auto lastPacket = now - std::chrono::hours(1);
+    HeadPose packet;
     while (!stop_) {
         motion.wait(samples, tick);
         now = Clock::now();
+        if (automatic && receiver.receive(packet, std::chrono::milliseconds(0)) > 0)
+            lastPacket = now;
         HeadphoneMotion::Status ms = motion.status();
         available = ms.available;
         connected = ms.connected;
@@ -651,6 +696,12 @@ int Engine::runAirPods(NpBridge& bridge, UdpSender& udp)
         }
         if (cameraArrived())
             break;
+        if (automatic && now - lastPacket < std::chrono::milliseconds(500) &&
+            now - std::max(lastSample, start) >= std::chrono::seconds(2)) {
+            log("opentrack data is arriving and the AirPods send nothing: switching to the opentrack input");
+            autoNext_ = HeadSource::Network;
+            break;
+        }
 
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -677,6 +728,195 @@ int Engine::runAirPods(NpBridge& bridge, UdpSender& udp)
         }
     }
     motion.stop();
+    bridge.publishNative(HeadPose{}, 0);
+    return result;
+}
+
+// opentrack / phone input: packets arrive at the sender's rate (phone apps send about 30 to 60 a second, opentrack up
+// to 250). As with the AirPods, the loop ticks at about 100 Hz and steps the filter with the newest pose each tick.
+int Engine::runNetwork(NpBridge& bridge, UdpSender& udp, UdpReceiver& receiver)
+{
+    using State = EngineStatus::State;
+    const Settings& s = options_.settings;
+    State shownState = State::Starting;
+    std::string shownMessage, loggedSender;
+    auto show = [&](State state, const std::string& message) {
+        if (state == shownState && message == shownMessage)
+            return;
+        if (state == State::Failed)
+            log("opentrack input: " + message);
+        shownState = state;
+        shownMessage = message;
+        setState(state, message);
+    };
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        status_.source = HeadSource::Network;
+        status_.distanceCm = 0;
+    }
+    const bool automatic = s.source == HeadSource::Auto;
+    auto lastCameraCheck = Clock::now();
+    auto cameraArrived = [&] {
+        if (!automatic || Clock::now() - lastCameraCheck < std::chrono::seconds(2))
+            return false;
+        lastCameraCheck = Clock::now();
+        if (!cameraConnected())
+            return false;
+        log("TrackIR camera plugged in: switching from the opentrack input to the camera");
+        return true;
+    };
+    // Automatic: AirPods come before opentrack data, so watch for them and hand over once they have sent motion for
+    // a second (a short burst while they connect does not count).
+    std::unique_ptr<HeadphoneMotion> airpods;
+    if (automatic && HeadphoneMotion::supported()) {
+        airpods = std::make_unique<HeadphoneMotion>();
+        airpods->start();
+    }
+    std::vector<HeadphoneSample> airpodsSamples;
+    unsigned airpodsRetries = 0;
+
+    NetworkTracker tracker;
+    Profile profile;
+    PoseFilter filter;
+    std::array<int, 6> signs{};
+    auto reloadOutput = [&] {
+        std::lock_guard<std::mutex> lock(mutex_);
+        profile = profile_;
+        filter.setSmoothing(smoothing_);
+        signs = networkSign_;
+        outputChanged_ = false;
+    };
+    reloadOutput();
+    log("profile: " + profile.name);
+
+    const auto tick = std::chrono::milliseconds(10);
+    const std::string where = (s.networkAnyInterface ? "port " : "127.0.0.1:") + std::to_string(s.networkPort);
+    auto now = Clock::now();
+    auto lastPacket = now - std::chrono::hours(1), lastFiltered = now, lastStats = now, lastBeat = now,
+         lastOpen = now, lastAirpods = now - std::chrono::hours(1), airpodsSince = now, lastAirpodsRestart = now;
+    HeadPose raw, measured, out, frozen;
+    bool havePacket = false, wasPaused = false;
+    std::string openError;
+    unsigned count = 0;
+    int result = 0;
+    while (!stop_) {
+        // Only when the tracker was chosen by hand: the port may be free again (opentrack quit), so keep trying.
+        if (!receiver.isOpen() && (openError.empty() || now - lastOpen >= std::chrono::seconds(2))) {
+            lastOpen = now;
+            if (receiver.open(s.networkPort, s.networkAnyInterface, openError))
+                log("opentrack input: listening on " + where);
+            else if (openError.empty())
+                openError = "cannot listen on " + where;
+        }
+        int n = receiver.receive(raw, tick);
+        if (!receiver.isOpen())
+            std::this_thread::sleep_for(tick);
+        now = Clock::now();
+        if (outputChanged_)
+            reloadOutput();
+        if (recenter_.exchange(false))
+            tracker.recenter();  // the next packet becomes the centre
+        if (n > 0) {
+            // After the Invert boxes, so the Live View and the curve editor show the corrected directions.
+            measured = withSigns(tracker.update(raw), signs);
+            havePacket = true;
+            lastPacket = now;
+            count += unsigned(n);
+            if (receiver.lastSender() != loggedSender) {
+                loggedSender = receiver.lastSender();
+                log("opentrack input: receiving from " + loggedSender);
+            }
+        }
+        bool live = havePacket && now - lastPacket < std::chrono::milliseconds(500);
+
+        // dt must stay above 0 (the filter treats 0 as a restart), so it steps at most once per tick.
+        double dt = std::chrono::duration<double>(now - lastFiltered).count();
+        bool stepped = dt >= 0.008;
+        if (stepped) {
+            lastFiltered = now;
+            if (live)
+                out = profile.apply(filter.step(measured, dt));
+        }
+        bool paused = paused_;
+        if (paused && !wasPaused)
+            frozen = out;
+        wasPaused = paused;
+        const HeadPose& published = paused ? frozen : out;
+        if (stepped) {
+            if (live || paused) {
+                bridge.publish(published, true);
+                udp.send(published);
+            }
+            uint32_t flags = (live ? TIR_POSE_TRACKING : 0) | (paused ? TIR_POSE_PAUSED | TIR_POSE_TRACKING : 0);
+            bridge.publishNative(published, flags);
+        }
+        bridge.pollCommands();
+        if (now - lastBeat > std::chrono::milliseconds(100)) {
+            bridge.heartbeat();
+            lastBeat = now;
+        }
+
+        if (!receiver.isOpen())
+            show(State::Failed, openError);
+        else if (live)
+            show(State::Streaming, "opentrack from " + receiver.lastSender());
+        else if (havePacket)
+            show(State::Connecting, "opentrack data stopped; waiting on " + where);
+        else
+            show(State::NoCamera, "Waiting for opentrack data on " + where);
+        if (!options_.waitForCamera && shownState == State::Failed) {
+            result = 1;
+            break;
+        }
+        if (cameraArrived())
+            break;
+        if (airpods) {
+            airpods->wait(airpodsSamples, std::chrono::milliseconds(0));
+            HeadphoneMotion::Status ms = airpods->status();
+            if (!airpodsSamples.empty()) {
+                if (now - lastAirpods > std::chrono::milliseconds(500))
+                    airpodsSince = now;
+                lastAirpods = now;
+                if (now - airpodsSince >= std::chrono::seconds(1)) {
+                    log("AirPods are sending motion: switching from the opentrack input to AirPods");
+                    autoNext_ = HeadSource::AirPods;
+                    break;
+                }
+            } else if (now - lastAirpods > std::chrono::milliseconds(500) &&
+                       (ms.outputChanges || now - lastAirpodsRestart >= std::chrono::seconds(3))) {
+                // The same retries as the AirPods loop: CoreMotion often misses headphones that are already on.
+                if (ms.outputChanges || ++airpodsRetries % 4 == 0)
+                    airpods->reset();
+                else
+                    airpods->restart();
+                lastAirpodsRestart = now;
+            }
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            status_.clipVisible = live;
+            if (n > 0) {
+                status_.measured = measured;
+                status_.poseCounter++;
+            }
+            status_.output = published;
+        }
+        if (now - lastStats >= std::chrono::seconds(1)) {
+            EngineStatus snapshot;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                status_.framesPerSecond = status_.posesPerSecond = live ? count : 0;
+                snapshot = status_;
+            }
+            snapshot.paused = paused_;
+            if (onSecond)
+                onSecond(snapshot);
+            count = 0;
+            lastStats = now;
+        }
+    }
     bridge.publishNative(HeadPose{}, 0);
     return result;
 }

@@ -5,6 +5,9 @@
 #import <ServiceManagement/ServiceManagement.h>
 
 #include "app/resources.hpp"
+#include "motion/headphone_motion.hpp"
+#include "protocol/camera.hpp"
+#include "usb/usb_link.hpp"
 
 #include <deque>
 #include <memory>
@@ -87,6 +90,7 @@ private:
 
 @interface AppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate, TrackerController>
 - (void)switchSource:(id)sender;
+- (BOOL)canUseSource:(HeadSource)source;
 - (HeadSource)activeSource;
 @end
 
@@ -104,6 +108,7 @@ private:
     NSMenuItem* _sourceHeader;
     NSMenuItem* _sourceTrackIR;
     NSMenuItem* _sourceAirPods;
+    NSMenuItem* _sourceNetwork;
     NSMenuItem* _sourceAuto;
     NSMenuItem* _trackingItem;
     NSMenuItem* _pauseItem;
@@ -215,7 +220,9 @@ static OSStatus onHotKey(EventHandlerCallRef, EventRef event, void* context)
                    old.udpHost != settings.udpHost || old.udpPort != settings.udpPort ||
                    old.pivot.x != settings.pivot.x || old.pivot.y != settings.pivot.y ||
                    old.pivot.z != settings.pivot.z || old.focalScale != settings.focalScale ||
-                   old.gameKeys != settings.gameKeys || old.source != settings.source;
+                   old.gameKeys != settings.gameKeys || old.source != settings.source ||
+                   old.networkPort != settings.networkPort ||
+                   old.networkAnyInterface != settings.networkAnyInterface;
     bool keys = old.hotkeyRecenter != settings.hotkeyRecenter || old.hotkeyPause != settings.hotkeyPause ||
                 old.hotkeySource != settings.hotkeySource;
     _settings = settings;
@@ -228,6 +235,7 @@ static OSStatus onHotKey(EventHandlerCallRef, EventRef event, void* context)
         e->setAxisSigns(_settings.axisSign);
         e->setAirPodsTuning(_settings.airpodsAxisSign, _settings.airpodsDrift, _settings.airpodsNeckModel,
                              _settings.airpodsLearnBias, _settings.airpodsDriftLog);
+        e->setNetworkSigns(_settings.networkAxisSign);
     }
     if (restart && _trackingOn) {
         bool paused = _host.engine() && _host.engine()->paused();
@@ -333,9 +341,11 @@ static OSStatus onHotKey(EventHandlerCallRef, EventRef event, void* context)
     _sourceTrackIR.tag = int(HeadSource::TrackIR);
     _sourceAirPods = [self item:@"AirPods" action:@selector(chooseSource:)];
     _sourceAirPods.tag = int(HeadSource::AirPods);
-    _sourceAuto = [self item:@"Automatic (TrackIR when plugged in)" action:@selector(chooseSource:)];
+    _sourceNetwork = [self item:@"opentrack / phone (UDP)" action:@selector(chooseSource:)];
+    _sourceNetwork.tag = int(HeadSource::Network);
+    _sourceAuto = [self item:@"Automatic (TrackIR, then AirPods, then opentrack)" action:@selector(chooseSource:)];
     _sourceAuto.tag = int(HeadSource::Auto);
-    for (NSMenuItem* it in @[ _sourceTrackIR, _sourceAirPods, _sourceAuto ]) {
+    for (NSMenuItem* it in @[ _sourceTrackIR, _sourceAirPods, _sourceNetwork, _sourceAuto ]) {
         it.indentationLevel = 1;
         [menu addItem:it];
     }
@@ -383,11 +393,15 @@ static OSStatus onHotKey(EventHandlerCallRef, EventRef event, void* context)
     HeadSource source = _settings.source;
     _sourceTrackIR.state = source == HeadSource::TrackIR ? NSControlStateValueOn : NSControlStateValueOff;
     _sourceAirPods.state = source == HeadSource::AirPods ? NSControlStateValueOn : NSControlStateValueOff;
+    _sourceNetwork.state = source == HeadSource::Network ? NSControlStateValueOn : NSControlStateValueOff;
     _sourceAuto.state = source == HeadSource::Auto ? NSControlStateValueOn : NSControlStateValueOff;
     NSString* title = @"Head tracker";
-    if (source == HeadSource::Auto && _trackingOn)
-        title = [self activeSource] == HeadSource::AirPods ? @"Head tracker: using AirPods"
-                                                           : @"Head tracker: using TrackIR";
+    if (source == HeadSource::Auto && _trackingOn) {
+        HeadSource active = [self activeSource];
+        title = active == HeadSource::AirPods   ? @"Head tracker: using AirPods"
+              : active == HeadSource::Network ? @"Head tracker: using opentrack"
+                                              : @"Head tracker: using TrackIR";
+    }
     NSString* key = [self hotkeySuffix:_settings.hotkeySource];
     _sourceHeader.title = key.length ? [NSString stringWithFormat:@"%@   (switch: %@)", title, ns(_settings.hotkeySource)]
                                      : title;
@@ -525,11 +539,36 @@ static OSStatus onHotKey(EventHandlerCallRef, EventRef event, void* context)
     return [self currentStatus].source;
 }
 
-// Hotkey: switch to the other tracker (this leaves Automatic).
+// Hotkey: switch to the next tracker this Mac can use, in the order TrackIR, AirPods, opentrack (this leaves
+// Automatic). TrackIR counts only while a camera is plugged in, AirPods only on macOS 14 or later.
 - (void)switchSource:(id)sender
 {
-    NSMenuItem* target = [self activeSource] == HeadSource::AirPods ? _sourceTrackIR : _sourceAirPods;
-    [self chooseSource:target];
+    const HeadSource order[3] = {HeadSource::TrackIR, HeadSource::AirPods, HeadSource::Network};
+    NSMenuItem* const items[3] = {_sourceTrackIR, _sourceAirPods, _sourceNetwork};
+    HeadSource active = [self activeSource];
+    int current = active == HeadSource::AirPods ? 1 : active == HeadSource::Network ? 2 : 0;
+    for (int step = 1; step < 3; step++) {
+        int i = (current + step) % 3;
+        if ([self canUseSource:order[i]]) {
+            [self chooseSource:items[i]];
+            return;
+        }
+    }
+}
+
+- (BOOL)canUseSource:(HeadSource)source
+{
+    if (source == HeadSource::AirPods)
+        return HeadphoneMotion::supported();
+    if (source == HeadSource::TrackIR) {
+        for (const auto& d : UsbLink::enumerate()) {
+            const CameraModel* m = findCameraModel(d.productId);
+            if (m && m->supported)
+                return YES;
+        }
+        return NO;
+    }
+    return YES;  // opentrack data: nothing to detect until a sender starts
 }
 
 - (void)toggleTracking:(id)sender
@@ -690,6 +729,20 @@ static OSStatus onHotKey(EventHandlerCallRef, EventRef event, void* context)
         } else {
             line = s.message.empty() ? @"AirPods: starting…" : ns(s.message);
             symbol = @"headphones";
+        }
+    } else if (s.source == HeadSource::Network) {
+        if (s.state == State::Streaming && s.paused) {
+            line = @"opentrack: paused";
+            symbol = @"pause.circle";
+        } else if (s.state == State::Streaming) {
+            line = [NSString stringWithFormat:@"opentrack: tracking, %u Hz", s.framesPerSecond];
+            symbol = @"wifi";
+        } else if (s.state == State::Failed) {
+            line = [NSString stringWithFormat:@"opentrack: %@", ns(s.message)];
+            symbol = @"exclamationmark.triangle";
+        } else {
+            line = s.message.empty() ? @"opentrack: starting…" : ns(s.message);
+            symbol = @"wifi.slash";
         }
     } else if (s.state == State::NoCamera) {
         line = @"No TrackIR camera connected";

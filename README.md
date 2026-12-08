@@ -1,11 +1,13 @@
 # Sightline
 
 Head tracking for the Mac. Turn your head and the view in your flight sim or game follows. Sightline works with
-either of two trackers:
+any of three trackers:
 
 - a **NaturalPoint TrackIR 5** camera, driven natively (NaturalPoint only ships TrackIR software for Windows; this is
   an independent macOS reimplementation, written from a reverse-engineering study of TrackIR 5.5.3);
-- **AirPods** with spatial-audio head tracking: no camera, no clip. See [AirPods](#airpods).
+- **AirPods** with spatial-audio head tracking: no camera, no clip. See [AirPods](#airpods);
+- **opentrack data**, from a phone app such as SmoothTrack or from opentrack on another computer: the fallback when
+  you have neither of the others. See [opentrack and phone apps](#opentrack-and-phone-apps).
 
 What it gives you:
 
@@ -30,6 +32,8 @@ What it gives you:
 - A **TrackIR 5** camera and a **TrackClip** (reflective) or **TrackClip PRO** (LED). An ordinary webcam will not
   work, because the TrackIR camera finds the markers in hardware.
 - Or, instead of the camera: AirPods with spatial-audio head tracking and macOS 14 or later. See [AirPods](#airpods).
+- Or: a phone app that sends opentrack data (such as SmoothTrack), or opentrack on another computer. See
+  [opentrack and phone apps](#opentrack-and-phone-apps).
 - The Xcode Command Line Tools (`xcode-select --install`). That is all the project needs to build. For AirPods
   you need tools from Xcode 15 or later (they include the macOS 14 SDK).
 - Optional: NaturalPoint's free Windows installer `TrackIR_5.5.3.exe` from naturalpoint.com, for TrackIR's own
@@ -45,6 +49,7 @@ What it gives you:
 | Older TrackIR 5 (131d:0157 / 0158) | Implemented, untested |
 | Wine/CrossOver `NPClient.dll` | Works: tested in DCS under CrossOver (with AirPods). Also verified against NaturalPoint's own DLL in an emulator |
 | AirPods head tracking | Works: tested with AirPods (3rd generation), in flight, with drift correction. Builds on [AirTracker](https://github.com/crippler95/airtracker) |
+| opentrack / phone input | New: passes the automated tests (including real network packets), not yet tried with a phone app |
 | TrackIR 4 and older | Not supported |
 
 ## Install
@@ -105,11 +110,11 @@ The results are saved, and the app picks them up. Switch **Tracking** back on in
 
 | Menu item | What it does |
 |---|---|
-| Head tracker: TrackIR 5 / AirPods / Automatic | Which tracker moves the view. *Automatic* uses the camera while it is plugged in and AirPods otherwise. Switching takes about a second |
-| Tracking | Turns the camera (or AirPods tracking) on or off |
+| Head tracker: TrackIR 5 / AirPods / opentrack / Automatic | Which tracker moves the view. *Automatic* uses the camera while it is plugged in, else the AirPods while they send motion, else opentrack data. Switching takes about a second |
+| Tracking | Turns tracking on or off |
 | Pause (F9) | Freezes the view where it is; press again to resume |
 | Recenter (F12) | Makes your current head position the centre |
-| Live View… | The camera image (markers) and the six output axes |
+| Live View… | The camera image (markers), or a sight that follows the AirPods or opentrack data, and the six output axes |
 | Profile | Choose a profile (Default, Flying, …), import a `.xml`, or edit the curves |
 | Settings… | Clip type, IR lights, smoothing, marker threshold, curves, opentrack output, hotkeys |
 | Run Axis Check in Terminal… | The guided check from step 4 |
@@ -151,11 +156,14 @@ You need macOS 14 or later and AirPods that support spatial-audio head tracking:
    in Settings › AirPods.
 
 To switch back and forth quickly, pick a key for *Switch tracker key* in Settings › Output & Keys. Avoid keys your
-game uses (DCS uses most F-keys for views). The key always switches to the other tracker, and leaves Automatic.
+game uses (DCS uses most F-keys for views). The key switches to the next tracker in the order TrackIR, AirPods,
+opentrack, skipping the TrackIR while no camera is plugged in, and leaves Automatic.
 
 **Automatic** (under Head tracker in the menu) uses the TrackIR camera while one is plugged in, and the AirPods
 otherwise. Unplug the camera and the AirPods take over within a few seconds; plug it back in and the camera takes
-over again. The view recentres on each change, so look at the screen when you plug or unplug.
+over again. The view recentres on each change, so look at the screen when you plug or unplug. If the AirPods send
+nothing for 2 seconds and opentrack data is arriving, Automatic switches to that (see below), and back to the AirPods
+once they have sent motion for a second.
 
 **Neck model** (Settings › AirPods): your head turns about your neck, so your eyes move a few centimetres when you
 look around or down. With this on, the view moves that little bit too, which feels more natural than pure rotation.
@@ -178,7 +186,44 @@ Tips:
   every minute.
 - Turn off automatic switching on your iPhone (Settings › Bluetooth › your AirPods › Connect to This iPhone › When
   Last Connected to This iPhone) so the AirPods don't jump to the phone mid-game.
-- AirPods tracking is in the menu-bar app only. `sightline` on the command line always uses the camera.
+- AirPods tracking is in the menu-bar app only. `sightline` on the command line uses the camera or opentrack data.
+
+## opentrack and phone apps
+
+No TrackIR and no AirPods? Sightline can take its head pose from anything that sends opentrack's *UDP over network*
+data. That covers phone apps that track your face with the phone's camera, such as **SmoothTrack** (iPhone and
+Android), and **opentrack** itself running on another computer with any of its trackers. Unlike AirPods, these can
+send leaning and sliding too (X, Y and Z).
+
+With a phone app:
+
+1. Put the phone on a stand in front of you, facing you, on the same Wi-Fi as the Mac.
+2. In Sightline, open **Settings… › opentrack / Phone**. Set *Head tracker* to **opentrack / phone (UDP)** and tick
+   **Accept data from other devices**.
+3. The tab shows *This Mac's address*, for example `192.168.1.20:4242`. In the phone app's settings, send to that
+   address and port.
+4. Start tracking in the phone app. The first time, macOS may ask whether Sightline can accept incoming connections
+   or find devices on your local network: click **Allow**. The status line on the tab then reads *Receiving … Hz*.
+5. Look straight at the screen and press **Recenter** (F12). Sightline keeps its own centre, so you don't need to
+   reach for the phone.
+6. Open the **Live View**. If an axis moves the wrong way, tick its *Invert* box on the same tab. Apps don't all use
+   the same directions, so this is normal.
+
+With opentrack on another computer, choose *UDP over network* as opentrack's output, and enter the Mac's address
+and port 4242. Set opentrack's curves to 1:1 and its filter to none, and let Sightline's profile and smoothing do
+that work, so the two don't stack.
+
+An app on the Mac itself can send to `127.0.0.1:4242`. Leave *Accept data from other devices* off in that case:
+then nothing on the network can reach the port.
+
+Tips:
+
+- Wi-Fi adds a little delay. Put the Mac and the phone on the same router, and keep the phone app in front.
+- If the data stops for more than half a second, games see the tracker as lost, as when the TrackIR clip leaves the
+  camera's view (X-Plane goes back to its normal view). Tracking carries on as soon as the data comes back.
+- Port 4242 is also what Sightline's own opentrack output sends to by default. Don't point both at the same port on
+  the same Mac: Sightline would read its own output. If they clash, it turns the output off while the opentrack input
+  is in use, and the settings tab says so.
 
 ## X-Plane
 
@@ -201,7 +246,8 @@ Notes:
 ## Other outputs
 
 **opentrack**: in Settings › Output & Keys, tick *Send opentrack “UDP over network” data* (default
-127.0.0.1:4242). In opentrack, choose the input *UDP over network*.
+127.0.0.1:4242). In opentrack, choose the input *UDP over network*. (To receive opentrack data instead, see
+[opentrack and phone apps](#opentrack-and-phone-apps).)
 
 **Windows games under Wine/CrossOver**:
 
@@ -219,6 +265,7 @@ The app bundles `sightline`, which can also be used on its own (from `build/`):
 sightline list                    # is the camera detected?
 sightline run --verbose           # track in the terminal (Ctrl-C to stop)
 sightline run --profile ~/Library/Application\ Support/Sightline/Profiles/flying.xml --udp 127.0.0.1:4242
+sightline run --source network --network-lan   # track with a phone app instead of the camera
 sightline check                   # the guided axis check
 sightline recenter                # recenter a running tracker
 sightline --help                  # all options
@@ -251,6 +298,9 @@ before running `sightline run`.
 | X-Plane plugin status says "tracker not running" | Start the menu-bar app and make sure Tracking is ticked |
 | AirPods: "not connected, or not the Mac's audio output" | Pick the AirPods as the output in Control Centre › Sound |
 | AirPods: "waiting for motion" | Play some audio through them. Check that spatial audio head tracking works in Control Centre |
+| opentrack: "Waiting for opentrack data" | Check the address and port in the phone app or opentrack match Settings › opentrack / Phone. For another device, tick *Accept data from other devices*, and make sure the phone is on the same Wi-Fi (not a guest network) |
+| opentrack: "cannot listen on port 4242" | Another program uses the port, often opentrack on the same Mac. Quit it, or choose another port in Sightline and in the sender |
+| opentrack: the firewall blocks the phone | System Settings › Network › Firewall › Options: allow incoming connections for Sightline. Also check Privacy & Security › Local Network |
 | AirPods: "Motion & Fitness access is off" | System Settings › Privacy & Security › Motion & Fitness: turn on Sightline. After a rebuild of the app you may need to turn it off and on again |
 
 ## Building and testing
@@ -277,6 +327,7 @@ src/vision/     marker blobs, lens model, TrackIR's pose solver, recentring
 src/output/     profile curves, NPClient bridge, opentrack UDP
 src/usb/        USB through Apple's IOUSBHost framework
 src/motion/     AirPods head tracking (CoreMotion), ported from AirTracker
+src/net/        opentrack UDP input (phone apps, opentrack)
 src/app/        tracking engine, settings, command-line tool
 src/macapp/     menu-bar app (Cocoa)
 xplane/         X-Plane plugin
@@ -292,7 +343,8 @@ docs/           PROTOCOL.md: the reverse-engineered protocol and algorithms
 TrackIR camera ──USB──▶ sightline engine ──▶ /tmp/Sightline.bridge ──▶ X-Plane plugin
  (finds the IR markers)   (pose + profile)                          └──────▶ NPClient.dll (Wine games)
                      ▲                     └──▶ UDP ──▶ opentrack
-AirPods ──CoreMotion─┘ (or)
+AirPods ──CoreMotion─┤ (or)
+phone app ─────UDP───┘ (or opentrack on another computer)
 ```
 
 The camera reports the bright infrared spots it sees, not video. The engine finds the clip's three markers, solves

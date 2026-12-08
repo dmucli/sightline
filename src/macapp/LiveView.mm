@@ -1,4 +1,5 @@
-// Live View: what the camera sees (marker blobs), or where the AirPods point, and the six output axes.
+// Live View: what the camera sees (marker blobs), or where the AirPods or the opentrack data point, and the six
+// output axes.
 #import "MacApp.h"
 
 #include <algorithm>
@@ -17,9 +18,9 @@ using namespace tir;
     return YES;  // sensor rows grow downwards
 }
 
-// AirPods: a sight that moves with the head (yaw across, pitch up and down, roll tilts the bar), from the centred
-// measurement after the Invert boxes and before the profile, ±60° to the edges.
-- (void)drawHeadphones:(NSRect)field
+// AirPods and opentrack data: a sight that moves with the head (yaw across, pitch up and down, roll tilts the bar),
+// from the centred measurement after the Invert boxes and before the profile, ±60° to the edges.
+- (void)drawSight:(NSRect)field
 {
     const EngineStatus& s = _status;
     NSBezierPath* axes = [NSBezierPath bezierPath];
@@ -54,7 +55,7 @@ using namespace tir;
     const EngineStatus& s = _status;
     [[NSColor colorWithWhite:0.08 alpha:1] setFill];
     NSRectFill(self.bounds);
-    bool airpods = s.source == HeadSource::AirPods;
+    bool airpods = s.source == HeadSource::AirPods, network = s.source == HeadSource::Network;
 
     double sw = s.sensorWidth > 0 ? s.sensorWidth : 640, sh = s.sensorHeight > 0 ? s.sensorHeight : 480;
     double scale = std::min(self.bounds.size.width / sw, self.bounds.size.height / sh);
@@ -74,8 +75,8 @@ using namespace tir;
     grid.lineWidth = 0.5;
     [grid stroke];
 
-    if (airpods)
-        [self drawHeadphones:field];
+    if (airpods || network)
+        [self drawSight:field];
     // The camera faces the user, so mirror x: moving right moves the dots right, like a mirror.
     for (size_t i = 0; i < s.blobs.size(); i++) {
         const Blob& b = s.blobs[i];
@@ -93,6 +94,10 @@ using namespace tir;
     else if (airpods)
         text = [NSString stringWithFormat:@"AirPods   %u Hz   yaw %+.0f°  pitch %+.0f°  roll %+.0f°", s.framesPerSecond,
                                           s.measured.yaw, s.measured.pitch, s.measured.roll];
+    else if (network)
+        text = [NSString stringWithFormat:@"%@   %u Hz   yaw %+.0f°  pitch %+.0f°  roll %+.0f°",
+                                          [NSString stringWithUTF8String:s.message.c_str()] ?: @"opentrack",
+                                          s.framesPerSecond, s.measured.yaw, s.measured.pitch, s.measured.roll];
     else
         text = [NSString stringWithFormat:@"%u fps   %zu marker%@   %@", s.framesPerSecond, s.blobs.size(),
                                           s.blobs.size() == 1 ? @"" : @"s",

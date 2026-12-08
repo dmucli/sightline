@@ -10,8 +10,9 @@
 
 namespace tir {
 
-// Which head tracker drives the outputs. Auto: the TrackIR camera while one is plugged in, AirPods otherwise.
-enum class HeadSource { TrackIR = 0, AirPods = 1, Auto = 2 };
+// Which head tracker drives the outputs. Network: opentrack "UDP over network" data from opentrack or a phone app.
+// Auto: the TrackIR camera while one is plugged in, else AirPods while they send motion, else opentrack data.
+enum class HeadSource { TrackIR = 0, AirPods = 1, Auto = 2, Network = 3 };
 
 struct Settings {
     HeadSource source = HeadSource::TrackIR;
@@ -30,7 +31,7 @@ struct Settings {
     double focalScale = 1.0;              // multiplies the lens focal length
     std::string hotkeyRecenter = "F12";   // menu-bar app; "none" disables
     std::string hotkeyPause = "F9";
-    std::string hotkeySource = "none";    // switches between TrackIR and AirPods
+    std::string hotkeySource = "none";    // switches to the next tracker
     // AirPods: direction fixes for yaw, pitch, roll, and the yaw drift correction in degrees per second (0 = off).
     std::array<int, 3> airpodsAxisSign{{1, 1, 1}};
     double airpodsDrift = 0;
@@ -39,6 +40,11 @@ struct Settings {
     // (~/Library/Logs/Sightline/airpods-drift.csv).
     bool airpodsLearnBias = true;
     bool airpodsDriftLog = false;
+    // opentrack / phone input: the UDP port to listen on, whether other devices (a phone) may send, and direction
+    // fixes for yaw, pitch, roll, x, y, z.
+    int networkPort = 4242;
+    bool networkAnyInterface = false;
+    std::array<int, 6> networkAxisSign{{1, 1, 1, 1, 1, 1}};
 
     static std::string defaultPath();     // resourceDirectory() + "/settings.ini"
     // Missing file or keys keep the defaults; unknown keys are ignored.

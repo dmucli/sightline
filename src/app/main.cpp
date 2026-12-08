@@ -61,12 +61,17 @@ void usage()
         "  sightline parse-dump <file>            decode packets saved with --dump (one hex packet per line)\n"
         "\n"
         "Defaults come from ~/Library/Application Support/Sightline/settings.ini (written by the menu-bar\n"
-        "app and by `check`); options override them for one run. The command line always uses the TrackIR\n"
-        "camera; AirPods head tracking is in the menu-bar app.\n"
+        "app and by `check`); options override them for one run. The command line uses the TrackIR camera,\n"
+        "or opentrack / phone data with --source network (or when the app is set to it); AirPods head\n"
+        "tracking is in the menu-bar app.\n"
         "\n"
         "run options:\n"
         "  --profile <file.xml>       TrackIR profile (Profiles/*.xml); default: 1:1 curves\n"
         "  --udp <host[:port]>        also send opentrack UDP (default port 4242)\n"
+        "  --source <trackir|network> track with the camera, or with opentrack UDP data from opentrack or a\n"
+        "                             phone app (SmoothTrack and others)\n"
+        "  --network-port <n>         port for --source network (default 4242)\n"
+        "  --network-lan              accept --source network data from other devices, not only this Mac\n"
         "  --no-bridge                do not publish to Wine NPClient games / the X-Plane plugin\n"
         "  --game-keys <csv>          profile_id,16-hex-digit key lines for TrackIR Enhanced titles\n"
         "  --smoothing <0..0.95>      exponential smoothing factor (default 0.3)\n"
@@ -109,8 +114,10 @@ RunOptions parseRunOptions(int argc, char** argv)
     RunOptions o;
     o.engine.settings = Settings::load();
     Settings& s = o.engine.settings;
-    // AirPods tracking needs the menu-bar app (its main run loop and its Motion & Fitness permission).
-    s.source = HeadSource::TrackIR;
+    // AirPods tracking needs the menu-bar app (its main run loop and its Motion & Fitness permission), and so does
+    // Automatic, which may pick them.
+    if (s.source != HeadSource::Network)
+        s.source = HeadSource::TrackIR;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&]() -> std::string {
@@ -130,6 +137,22 @@ RunOptions parseRunOptions(int argc, char** argv)
                 s.udpHost = v;
             }
         }
+        else if (a == "--source") {
+            std::string v = next();
+            if (v == "trackir")
+                s.source = HeadSource::TrackIR;
+            else if (v == "network")
+                s.source = HeadSource::Network;
+            else
+                throw std::runtime_error("--source expects trackir or network (AirPods need the menu-bar app)");
+        }
+        else if (a == "--network-port") {
+            int port = std::stoi(next());
+            if (port <= 0 || port > 65535)
+                throw std::runtime_error("--network-port expects 1 to 65535");
+            s.networkPort = port;
+        }
+        else if (a == "--network-lan") s.networkAnyInterface = true;
         else if (a == "--no-bridge") o.engine.bridge = false;
         else if (a == "--game-keys") s.gameKeys = next();
         else if (a == "--smoothing") s.smoothing = std::clamp(std::stod(next()), 0.0, 0.95);
@@ -387,6 +410,7 @@ bool waitForClip(Engine& engine, int seconds)
 
 int cmdCheck(RunOptions opt)
 {
+    opt.engine.settings.source = HeadSource::TrackIR;  // the check measures the camera
     static const char* kAxis[6] = {"yaw", "pitch", "roll", "x", "y", "z"};
     static const char* kUnit[6] = {"deg", "deg", "deg", "cm", "cm", "cm"};
     struct Move {
