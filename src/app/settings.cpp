@@ -97,6 +97,8 @@ Settings Settings::load(const std::string& path)
                     s.airpodsAxisSign[i] = v[i] < 0 ? -1 : 1;
             }
             else if (key == "airpods_drift") s.airpodsDrift = std::clamp(std::stod(value), 0.0, 10.0);
+            else if (key == "airpods_learn_bias") s.airpodsLearnBias = std::stoi(value) != 0;
+            else if (key == "airpods_drift_log") s.airpodsDriftLog = std::stoi(value) != 0;
         } catch (...) {
             // keep the default for a malformed value
         }
@@ -120,7 +122,7 @@ bool Settings::save(const std::string& path) const
             signs[i] = axisSign[size_t(i)];
         for (int i = 0; i < 3; i++)
             airpodsSigns[i] = airpodsAxisSign[size_t(i)];
-        f << "# trackir-mac settings (edited by the menu-bar app and `trackir-mac check`)\n"
+        f << "# sightline settings (edited by the menu-bar app and `sightline check`)\n"
           << "source = " << (source == HeadSource::AirPods ? "airpods" : "trackir") << "\n"
           << "profile = " << profile << "\n"
           << "smoothing = " << smoothing << "\n"
@@ -140,7 +142,9 @@ bool Settings::save(const std::string& path) const
           << "hotkey_pause = " << hotkeyPause << "\n"
           << "hotkey_source = " << hotkeySource << "\n"
           << "airpods_axis_sign = " << joinNumbers(airpodsSigns, 3) << "\n"
-          << "airpods_drift = " << airpodsDrift << "\n";
+          << "airpods_drift = " << airpodsDrift << "\n"
+          << "airpods_learn_bias = " << (airpodsLearnBias ? 1 : 0) << "\n"
+          << "airpods_drift_log = " << (airpodsDriftLog ? 1 : 0) << "\n";
         if (!f)
             return false;
     }

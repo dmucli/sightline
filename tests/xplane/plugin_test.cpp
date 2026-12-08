@@ -1,5 +1,5 @@
 // Loads the built X-Plane plugin into the fake XPLM and drives it with a real NpBridge (the daemon side).
-//   DYLD_FRAMEWORK_PATH=build/xplane-test build/xplane-test/plugin-test build/xplane/TrackIR-macOS/mac_x64/TrackIR-macOS.xpl
+//   DYLD_FRAMEWORK_PATH=build/xplane-test build/xplane-test/plugin-test build/xplane/Sightline/mac_x64/Sightline.xpl
 #include "common/tir_bridge.h"
 #include "output/np_bridge.hpp"
 
@@ -109,7 +109,7 @@ int main(int argc, char** argv)
 
     char name[256] = {}, sig[256] = {}, desc[256] = {};
     CHECK(start(name, sig, desc) == 1);
-    CHECK(std::strcmp(sig, "trackir_macos.head_tracking") == 0);
+    CHECK(std::strcmp(sig, "sightline.head_tracking") == 0);
     CHECK(enable() == 1);
     int checked = 0;
     CHECK(fake_menu_item(0, &checked) && checked == 2);  // "Head tracking", on by default (xplm_Menu_Checked)
@@ -152,7 +152,7 @@ int main(int argc, char** argv)
     EXPECT_HEAD(0.1, 0.9, -0.31, 10, 0, 0);
 
     // Pause freezes the view.
-    CHECK(fake_command("trackir_macos/pause"));
+    CHECK(fake_command("sightline/pause"));
     CHECK(fake_menu_item(1, &checked) && checked == 2);
     bridge->publishNative(HeadPose{40, 20, 0, 0, 0, 0}, TIR_POSE_TRACKING);
     bridge->heartbeat();
@@ -164,7 +164,7 @@ int main(int argc, char** argv)
     EXPECT_HEAD(0.1, 0.9, -0.3, -40, 20, 0);
 
     // Recenter is forwarded to the tracker as NP_ReCenter.
-    CHECK(fake_command("trackir_macos/recenter"));
+    CHECK(fake_command("sightline/recenter"));
     bridge->pollCommands();
     CHECK(recentres == 1);
 
@@ -197,7 +197,7 @@ int main(int argc, char** argv)
     EXPECT_HEAD(0.1, 0.9, -0.3, -30, 0, 0);
 
     // The toggle command switches tracking off and restores the head.
-    CHECK(fake_command("trackir_macos/toggle"));
+    CHECK(fake_command("sightline/toggle"));
     frames();
     EXPECT_HEAD(0.1, 0.9, -0.3, 0, 0, 0);
     CHECK(fake_menu_item(0, &checked) && checked == 1);  // xplm_Menu_Unchecked

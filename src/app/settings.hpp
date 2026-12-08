@@ -1,5 +1,5 @@
-// User settings shared by the CLI, the menu-bar app and `trackir-mac check`:
-// ~/Library/Application Support/TrackIR-macOS/settings.ini, one `key = value` per line.
+// User settings shared by the CLI, the menu-bar app and `sightline check`:
+// ~/Library/Application Support/Sightline/settings.ini, one `key = value` per line.
 #pragma once
 
 #include "protocol/camera.hpp"
@@ -25,7 +25,7 @@ struct Settings {
     std::string udpHost = "127.0.0.1";
     int udpPort = 4242;
     std::string gameKeys;                 // CSV for TrackIR Enhanced titles
-    // Hardware corrections written by `trackir-mac check`, applied before the profile.
+    // Hardware corrections written by `sightline check`, applied before the profile.
     std::array<int, 6> axisSign{{1, 1, 1, 1, 1, 1}};  // yaw, pitch, roll, x, y, z
     double focalScale = 1.0;              // multiplies the lens focal length
     std::string hotkeyRecenter = "F12";   // menu-bar app; "none" disables
@@ -34,6 +34,10 @@ struct Settings {
     // AirPods: direction fixes for yaw, pitch, roll, and the yaw drift correction in degrees per second (0 = off).
     std::array<int, 3> airpodsAxisSign{{1, 1, 1}};
     double airpodsDrift = 0;
+    // AirPods: learn the yaw gyro drift while the head is still, and write the drift log
+    // (~/Library/Logs/Sightline/airpods-drift.csv).
+    bool airpodsLearnBias = true;
+    bool airpodsDriftLog = false;
 
     static std::string defaultPath();     // resourceDirectory() + "/settings.ini"
     // Missing file or keys keep the defaults; unknown keys are ignored.

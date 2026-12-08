@@ -18,8 +18,11 @@ struct VendorBlob {
 
 const std::vector<VendorBlob>& vendorBlobs();
 
-// ~/Library/Application Support/TrackIR-macOS
+// ~/Library/Application Support/Sightline
 std::string resourceDirectory();
+// Moves the folder used before the rename (TrackIR-macOS) to `newDir` if `newDir` does not exist yet, and points the
+// paths in its settings.ini at the new folder.
+void migrateResourceDirectory(const std::string& oldDir, const std::string& newDir);
 
 // Reads TrackIR5.exe, locates each blob through the PE section table, verifies its SHA-256 and writes it to `outDir`.
 bool extractVendorBlobs(const std::string& exePath, const std::string& outDir, std::vector<std::string>& messages);

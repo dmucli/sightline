@@ -1,10 +1,10 @@
-# trackir-mac: macOS port of the TrackIR 5 tracking path. Needs only the Xcode command line tools.
+# sightline: macOS port of the TrackIR 5 tracking path. Needs only the Xcode command line tools.
 #
-#   make            build build/trackir-mac
+#   make            build build/sightline
 #   make test       build and run the unit/integration tests
 #   make npclient   cross-compile the Wine NPClient.dll/NPClient64.dll (needs `brew install mingw-w64`)
 #   make xplane     X-Plane 11/12 plugin (downloads the X-Plane SDK into build/ on first use)
-#   make app        menu-bar app build/TrackIR-macOS.app
+#   make app        menu-bar app build/Sightline.app
 
 CXX      ?= clang++
 CC       ?= clang
@@ -16,7 +16,7 @@ CFLAGS   := -std=c99 -O2 -Wall -Wextra
 LDFLAGS  := -mmacosx-version-min=$(MACOS_MIN)
 OBJCXXFLAGS := $(CXXFLAGS) -fobjc-arc
 # CoreMotion is weak-linked: AirPods head tracking needs macOS 14, the rest of the app runs on macOS 12.
-FRAMEWORKS := -framework Foundation -framework IOKit -framework IOUSBHost -weak_framework CoreMotion
+FRAMEWORKS := -framework Foundation -framework IOKit -framework IOUSBHost -framework CoreAudio -weak_framework CoreMotion
 
 CORE_SRC := src/common/np_shared.c \
             src/protocol/secure_codec.cpp src/protocol/frame.cpp src/protocol/camera_models.cpp \
@@ -33,9 +33,9 @@ CORE_OBJ := $(call obj,$(CORE_SRC))
 APP_OBJ  := $(call obj,$(APP_SRC))
 TEST_OBJ := $(call obj,$(TEST_SRC))
 
-all: $(BUILD)/trackir-mac
+all: $(BUILD)/sightline
 
-$(BUILD)/trackir-mac: $(CORE_OBJ) $(APP_OBJ)
+$(BUILD)/sightline: $(CORE_OBJ) $(APP_OBJ)
 	$(CXX) $(LDFLAGS) -o $@ $^ $(FRAMEWORKS)
 
 $(BUILD)/run-tests: $(CORE_OBJ) $(TEST_OBJ)
@@ -73,24 +73,32 @@ $(BUILD)/wine/NPClient64.dll: $(NPCLIENT_SRC) wine/NPClient64.def
 # Menu-bar app: engine + Cocoa UI, with the CLI bundled for "Run Axis Check in Terminal".
 MACAPP_SRC := src/macapp/AppDelegate.mm src/macapp/LiveView.mm src/macapp/SettingsWindow.mm
 MACAPP_OBJ := $(call obj,$(MACAPP_SRC))
-APP_BUNDLE := $(BUILD)/TrackIR-macOS.app
-app: $(APP_BUNDLE)/Contents/MacOS/TrackIR-macOS
+APP_BUNDLE := $(BUILD)/Sightline.app
+app: $(APP_BUNDLE)/Contents/MacOS/SightlineApp
 
-$(BUILD)/TrackIR-macOS: $(CORE_OBJ) $(call obj,$(ENGINE_SRC)) $(MACAPP_OBJ)
+$(BUILD)/SightlineApp: $(CORE_OBJ) $(call obj,$(ENGINE_SRC)) $(MACAPP_OBJ)
 	$(CXX) $(LDFLAGS) -o $@ $^ $(FRAMEWORKS) -framework Cocoa -framework Carbon -framework ServiceManagement -framework UniformTypeIdentifiers
 
 # Assembled next to the old bundle and swapped in, so a running copy keeps its (still valid) executable.
-$(APP_BUNDLE)/Contents/MacOS/TrackIR-macOS: $(BUILD)/TrackIR-macOS $(BUILD)/trackir-mac src/macapp/Info.plist
-	rm -rf $(APP_BUNDLE).new && mkdir -p $(APP_BUNDLE).new/Contents/MacOS
+$(APP_BUNDLE)/Contents/MacOS/SightlineApp: $(BUILD)/SightlineApp $(BUILD)/sightline src/macapp/Info.plist \
+                                           $(BUILD)/AppIcon.icns
+	rm -rf $(APP_BUNDLE).new && mkdir -p $(APP_BUNDLE).new/Contents/MacOS $(APP_BUNDLE).new/Contents/Resources
 	cp src/macapp/Info.plist $(APP_BUNDLE).new/Contents/Info.plist
-	cp $(BUILD)/trackir-mac $(BUILD)/TrackIR-macOS $(APP_BUNDLE).new/Contents/MacOS/
+	cp $(BUILD)/AppIcon.icns $(APP_BUNDLE).new/Contents/Resources/
+	cp $(BUILD)/sightline $(BUILD)/SightlineApp $(APP_BUNDLE).new/Contents/MacOS/
 	codesign -s - -f --deep $(APP_BUNDLE).new
 	rm -rf $(APP_BUNDLE) && mv $(APP_BUNDLE).new $(APP_BUNDLE)
+
+# App icon, drawn in code by tools/make_icon.swift.
+$(BUILD)/AppIcon.icns: tools/make_icon.swift
+	rm -rf $(BUILD)/AppIcon.iconset && mkdir -p $(BUILD)
+	swift tools/make_icon.swift $(BUILD)/AppIcon.iconset
+	iconutil -c icns -o $@ $(BUILD)/AppIcon.iconset
 
 # X-Plane plugin. The SDK (MIT-style licence) is downloaded into build/, never committed.
 XPSDK_URL ?= https://developer.x-plane.com/wp-content/plugins/code-sample-generation/sdk_zip_files/XPSDK430.zip
 XPSDK     ?= $(BUILD)/sdk/SDK
-XPLANE_PLUGIN := $(BUILD)/xplane/TrackIR-macOS/mac_x64/TrackIR-macOS.xpl
+XPLANE_PLUGIN := $(BUILD)/xplane/Sightline/mac_x64/Sightline.xpl
 XPDEFS    := -DAPL=1 -DIBM=0 -DLIN=0 -DXPLM200 -DXPLM210 -DXPLM300 -DXPLM301
 XPFLAGS   := -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter $(XPDEFS) -I$(XPSDK)/CHeaders/XPLM -Isrc
 xplane: $(XPLANE_PLUGIN)
@@ -101,7 +109,7 @@ $(XPSDK)/CHeaders/XPLM/XPLMDefs.h:
 	cd $(BUILD)/sdk && unzip -q -o XPSDK.zip
 	@touch $@
 
-$(XPLANE_PLUGIN): xplane/trackir_xplane.cpp src/common/tir_bridge.h src/common/np_shared.h | $(XPSDK)/CHeaders/XPLM/XPLMDefs.h
+$(XPLANE_PLUGIN): xplane/sightline_xplane.cpp src/common/tir_bridge.h src/common/np_shared.h | $(XPSDK)/CHeaders/XPLM/XPLMDefs.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(XPFLAGS) -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -fvisibility=hidden -dynamiclib \
 	    -o $@ $< -F$(XPSDK)/Libraries/Mac -framework XPLM
@@ -131,9 +139,9 @@ clean:
 #   python3 -m venv .venv && .venv/bin/pip install pefile unicorn
 VENDOR   ?= ../extracted/msi/Program Files/TrackIR5
 PYTHON   ?= .venv/bin/python
-verify: $(BUILD)/trackir-mac $(BUILD)/verify/np_vectors $(BUILD)/verify/secure_harness
+verify: $(BUILD)/sightline $(BUILD)/verify/np_vectors $(BUILD)/verify/secure_harness
 	@test -f "$(VENDOR)/TrackIR5.exe" || (echo "set VENDOR to the TrackIR5 install folder"; exit 1)
-	$(BUILD)/trackir-mac extract-fpga "$(VENDOR)/TrackIR5.exe" $(BUILD)/verify/res > /dev/null
+	$(BUILD)/sightline extract-fpga "$(VENDOR)/TrackIR5.exe" $(BUILD)/verify/res > /dev/null
 	$(PYTHON) -I tools/verify/emulate_npclient.py "$(VENDOR)/NPClient.dll" $(BUILD)/verify/np_vectors
 	$(PYTHON) -I tools/verify/emulate_rev35.py "$(VENDOR)/TrackIR5.exe" $(BUILD)/verify/secure_harness $(BUILD)/verify/res/rev35_keys.bin
 

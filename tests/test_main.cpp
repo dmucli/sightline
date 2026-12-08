@@ -1,5 +1,6 @@
 // Unit and integration tests. The camera emulators implement the device side of the reverse-engineered protocols,
 // so they check the drivers against the specification in docs/PROTOCOL.md, not against real hardware.
+#include "app/resources.hpp"
 #include "app/settings.hpp"
 #include "common/np_shared.h"
 #include "common/tir_bridge.h"
@@ -17,7 +18,9 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <functional>
 #include <map>
 #include <random>
@@ -25,6 +28,7 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -710,10 +714,31 @@ static void testSettingsFile()
     Settings missing = Settings::load("/nonexistent/settings.ini");
     CHECK(missing.smoothing == 0.3 && missing.axisSign[0] == 1);
     CHECK(missing.source == HeadSource::TrackIR && missing.hotkeySource == "none" && missing.airpodsDrift == 0);
+    CHECK(missing.airpodsLearnBias && !missing.airpodsDriftLog);
     unlink(path);
 }
 
 // AirPods body frame: x right, y forward, z up.
+static void testMigrateResourceDirectory()
+{
+    char tmpl[] = "/tmp/sightline-migrate-XXXXXX";
+    std::string root = mkdtemp(tmpl);
+    std::string oldDir = root + "/TrackIR-macOS", newDir = root + "/Sightline";
+    mkdir(oldDir.c_str(), 0755);
+    std::ofstream(oldDir + "/settings.ini") << "profile = " << oldDir << "/Profiles/me.xml\nsmoothing = 0.3\n";
+    migrateResourceDirectory(oldDir, newDir);
+    std::ifstream in(newDir + "/settings.ini");
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(text == "profile = " + newDir + "/Profiles/me.xml\nsmoothing = 0.3\n");
+    struct stat st {};
+    CHECK(stat(oldDir.c_str(), &st) != 0);
+    // Once the new folder exists, an old one is left alone.
+    mkdir(oldDir.c_str(), 0755);
+    migrateResourceDirectory(oldDir, newDir);
+    CHECK(stat(oldDir.c_str(), &st) == 0);
+    std::system(("rm -rf '" + root + "'").c_str());
+}
+
 static void testHeadphoneTracker()
 {
     const Quat yawL = Quat::axisAngle(0, 0, 1, 30), pitch = Quat::axisAngle(1, 0, 0, 20),
@@ -757,16 +782,67 @@ static void testHeadphoneTracker()
     h = t.update(centre, 0.24);
     CHECK_NEAR(h.yaw, -30, 1e-9);
 
-    // Drift correction: holding a 30-degree turn for 10 s at 1 deg/s brings the view 10 degrees back.
+    // Centre pull: a still 10-degree turn is pulled back at 1 deg/s once the head has been still for a second...
+    const Quat yaw10 = Quat::axisAngle(0, 0, 1, 10);
     HeadphoneTracker d;
     d.setDriftRate(1.0);
     d.update(centre, 0);
     for (int i = 1; i <= 250; i++)
-        h = d.update(centre * yawL, i * 0.04);
-    CHECK_NEAR(h.yaw, 20, 0.05);
-    // A long gap between samples counts as at most 0.2 s.
-    h = d.update(centre * yawL, 100);
-    CHECK_NEAR(h.yaw, 19.8, 0.05);
+        h = d.update(centre * yaw10, i * 0.04);
+    CHECK(h.yaw > 0.5 && h.yaw < 3);
+    CHECK(d.stats().still);
+    // ...but a held look 30 degrees to the side is outside the pull zone and stays where it is.
+    HeadphoneTracker held;
+    held.setDriftRate(1.0);
+    held.update(centre, 0);
+    for (int i = 1; i <= 250; i++)
+        h = held.update(centre * yawL, i * 0.04);
+    CHECK_NEAR(h.yaw, 30, 1e-9);
+
+    // Bias learning: a still head whose raw yaw creeps at 1 deg/min learns that rate...
+    const double creep = 1.0 / 60;
+    auto drifting = [&](double tt, double look) { return centre * Quat::axisAngle(0, 0, 1, creep * tt + look); };
+    HeadphoneTracker b;
+    b.setLearnBias(true);
+    double ts = 0;
+    for (; ts <= 600; ts += 0.04)
+        h = b.update(drifting(ts, 0), ts);
+    CHECK_NEAR(b.stats().biasDegPerSecond * 60, 1.0, 0.01);
+    CHECK(b.stats().learnedSeconds > 590 && b.stats().rejectedChunks == 0);
+    // ...and removes it all the time, also while the head is turned: a 30-degree look held for 6 minutes stays put.
+    b.recenter();
+    for (double s0 = ts; ts <= s0 + 360; ts += 0.04)
+        h = b.update(drifting(ts, ts - s0 < 1 ? 0 : 30), ts);
+    CHECK_NEAR(h.yaw, 30, 0.1);
+    CHECK_NEAR(b.stats().biasOffset, 6, 0.1);  // 6 min at 1 deg/min removed, from the moment of the recentre
+    CHECK_NEAR(b.stats().rawYaw, 36, 0.1);     // without learning the view would be 6 degrees off
+
+    // The head settling slowly (6 deg/min, slow enough to count as still) is thrown away, not learned as drift.
+    HeadphoneTracker settle;
+    settle.setLearnBias(true);
+    for (double u = 0; u <= 60; u += 0.04)
+        settle.update(centre * Quat::axisAngle(0, 0, 1, 0.1 * u), u);
+    CHECK_NEAR(settle.stats().biasDegPerSecond, 0, 1e-12);
+    CHECK(settle.stats().rejectedChunks >= 10 && settle.stats().learnedSeconds == 0);
+
+    // Head movement is not learned as drift: 60 s of looking left and right leaves the bias at 0.
+    HeadphoneTracker m;
+    m.setLearnBias(true);
+    for (double u = 0; u <= 60; u += 0.04)
+        m.update(centre * Quat::axisAngle(0, 0, 1, 20 * std::sin(u * 1.6)), u);
+    CHECK_NEAR(m.stats().biasDegPerSecond, 0, 1e-9);
+    CHECK(m.stats().stillSeconds < 1);
+
+    // A step of more than 25 degrees between two samples is a reference jump, not a head movement.
+    HeadphoneTracker j;
+    j.update(centre, 0);
+    j.update(centre * Quat::axisAngle(0, 0, 1, 40), 0.04);
+    CHECK(j.stats().jumps == 1);
+    // After a recentre (as on a reconnect) the first sample is not compared with the one before it.
+    j.recenter();
+    j.update(centre, 10);
+    CHECK(j.stats().jumps == 1);
+
     CHECK_NEAR(stepYawDrift(0, 5, 2, 0.5), 1, 1e-12);
     CHECK_NEAR(stepYawDrift(0, 0.3, 2, 0.5), 0.3, 1e-12);
     CHECK_NEAR(stepYawDrift(0, -5, 2, 0.5), -1, 1e-12);
@@ -894,6 +970,7 @@ int main()
         {"settings file", testSettingsFile},
         {"pose filter", testPoseFilter},
         {"AirPods head tracker", testHeadphoneTracker},
+        {"settings folder migration", testMigrateResourceDirectory},
         {"TrackIR scaling", testTrackIRScaling},
         {"NPClient bridge", testNpBridge},
     };

@@ -80,7 +80,7 @@ public:
         const uint8_t* r = p + 1;
         uint16_t loaded = uint16_t(r[3] << 8 | r[4]);
         if (fpga_.empty()) {
-            log("no FPGA image available; run `trackir-mac extract-fpga` first");
+            log("no FPGA image available; run `sightline extract-fpga` first");
             phase_ = Phase::Failed;
             return;
         }

@@ -1,5 +1,6 @@
 #include "headphone_motion.hpp"
 
+#import <CoreAudio/CoreAudio.h>
 #import <CoreMotion/CoreMotion.h>
 #import <Foundation/Foundation.h>
 
@@ -20,6 +21,7 @@ struct HeadphoneMotionState {
     id delegate = nil;  // TIRHeadphoneDelegate
     NSOperationQueue* queue = nil;
     bool wanted = false;
+    AudioObjectPropertyListenerBlock outputListener = nil;
 };
 
 }  // namespace tir
@@ -79,7 +81,7 @@ void beginUpdates(const std::shared_ptr<HeadphoneMotionState>& s)
             s->manager = m;
             s->delegate = d;
             s->queue = [[NSOperationQueue alloc] init];
-            s->queue.name = @"TrackIR-macOS headphone motion";
+            s->queue.name = @"Sightline headphone motion";
             s->queue.maxConcurrentOperationCount = 1;
         }
         CMHeadphoneMotionManager* m = s->manager;
@@ -107,6 +109,46 @@ void beginUpdates(const std::shared_ptr<HeadphoneMotionState>& s)
                                    state->wake.notify_one();
                                }];
     }
+}
+
+const AudioObjectPropertyAddress kDefaultOutput = {kAudioHardwarePropertyDefaultOutputDevice,
+                                                  kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+
+// Main thread. Counts changes of the default sound output: AirPods only send motion while they are the output.
+void watchOutput(const std::shared_ptr<HeadphoneMotionState>& s)
+{
+    if (s->outputListener)
+        return;
+    std::weak_ptr<HeadphoneMotionState> weak = s;
+    s->outputListener = ^(UInt32, const AudioObjectPropertyAddress*) {
+        if (auto state = weak.lock()) {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->status.outputChanges++;
+        }
+    };
+    if (AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &kDefaultOutput, dispatch_get_main_queue(),
+                                            s->outputListener) != noErr)
+        s->outputListener = nil;
+}
+
+// Main thread.
+void unwatchOutput(const std::shared_ptr<HeadphoneMotionState>& s)
+{
+    if (!s->outputListener)
+        return;
+    AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &kDefaultOutput, dispatch_get_main_queue(),
+                                           s->outputListener);
+    s->outputListener = nil;
+}
+
+// Main thread.
+void dropManager(const std::shared_ptr<HeadphoneMotionState>& s)
+{
+    s->manager = nil;
+    s->delegate = nil;
+    s->queue = nil;
+    std::lock_guard<std::mutex> lock(s->mutex);
+    s->status.connected = false;
 }
 
 // Main thread.
@@ -155,6 +197,7 @@ void HeadphoneMotion::start()
     auto s = state_;
     dispatch_async(dispatch_get_main_queue(), ^{
         s->wanted = true;
+        watchOutput(s);
         beginUpdates(s);
     });
 }
@@ -165,10 +208,9 @@ void HeadphoneMotion::stop()
     auto s = state_;
     dispatch_async(dispatch_get_main_queue(), ^{
         s->wanted = false;
+        unwatchOutput(s);
         endUpdates(s);
-        s->manager = nil;
-        s->delegate = nil;
-        s->queue = nil;
+        dropManager(s);
     });
 }
 
@@ -177,6 +219,16 @@ void HeadphoneMotion::restart()
     auto s = state_;
     dispatch_async(dispatch_get_main_queue(), ^{
         endUpdates(s);
+        beginUpdates(s);
+    });
+}
+
+void HeadphoneMotion::reset()
+{
+    auto s = state_;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        endUpdates(s);
+        dropManager(s);
         beginUpdates(s);
     });
 }
@@ -195,7 +247,7 @@ HeadphoneMotion::Status HeadphoneMotion::status()
 {
     std::lock_guard<std::mutex> lock(state_->mutex);
     Status s = state_->status;
-    state_->status.connects = state_->status.disconnects = 0;
+    state_->status.connects = state_->status.disconnects = state_->status.outputChanges = 0;
     return s;
 }
 

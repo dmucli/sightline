@@ -1,6 +1,6 @@
 /*
  * File-backed bridge between the macOS tracking daemon and the Windows NPClient.dll replacement running
- * under Wine/CrossOver. Both sides mmap the same file (Wine sees it as Z:\tmp\TrackIR-macOS.bridge).
+ * under Wine/CrossOver. Both sides mmap the same file (Wine sees it as Z:\tmp\Sightline.bridge).
  *
  * The daemon owns `block` (the exact 0x1E6-byte TrackIR shared block) and publishes it under a seqlock.
  * Clients send the NP_WM_COMMAND codes through a small ring instead of SendMessage.
@@ -16,9 +16,9 @@ extern "C" {
 
 #define TIR_BRIDGE_MAGIC 0x31524954u /* "TIR1" */
 #define TIR_BRIDGE_VERSION 1u
-#define TIR_BRIDGE_UNIX_PATH "/tmp/TrackIR-macOS.bridge"
-#define TIR_BRIDGE_WINE_PATH "Z:\\tmp\\TrackIR-macOS.bridge"
-#define TIR_BRIDGE_ENV "TRACKIR_MACOS_BRIDGE"
+#define TIR_BRIDGE_UNIX_PATH "/tmp/Sightline.bridge"
+#define TIR_BRIDGE_WINE_PATH "Z:\\tmp\\Sightline.bridge"
+#define TIR_BRIDGE_ENV "SIGHTLINE_BRIDGE"
 #define TIR_BRIDGE_RING 32
 #define TIR_BRIDGE_FILE_SIZE 4096
 

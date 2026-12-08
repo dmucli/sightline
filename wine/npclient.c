@@ -3,7 +3,7 @@
  *
  * It keeps the exported API and return codes of NaturalPoint's NPClient 5.5.3 (see docs/PROTOCOL.md section 1)
  * but, instead of the "Local\SharedTrackIRData" mapping and SendMessage to the TrackIR window, it talks to the
- * native trackir-mac daemon through a shared file (src/common/tir_bridge.h).
+ * native sightline daemon through a shared file (src/common/tir_bridge.h).
  *
  * Install: copy into a folder inside the Wine prefix and point
  *   HKCU\Software\NaturalPoint\NATURALPOINT\NPClient Location

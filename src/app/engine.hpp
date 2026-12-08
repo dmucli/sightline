@@ -20,7 +20,7 @@ namespace tir {
 
 struct EngineOptions {
     Settings settings;
-    bool bridge = true;           // publish to /tmp/TrackIR-macOS.bridge (Wine NPClient + X-Plane plugin)
+    bool bridge = true;           // publish to /tmp/Sightline.bridge (Wine NPClient + X-Plane plugin)
     bool waitForCamera = false;   // keep looking for / reconnecting to a camera instead of returning
     uint16_t productId = 0;       // 0 = first supported camera
     int dumpPackets = 0;          // pass the first n raw packets to `onPacket`
@@ -61,7 +61,7 @@ public:
     void setProfile(const Profile& profile);
     void setSmoothing(double alpha);
     void setAxisSigns(const std::array<int, 6>& signs);
-    void setAirPodsTuning(const std::array<int, 3>& signs, double driftDegPerSecond);
+    void setAirPodsTuning(const std::array<int, 3>& signs, double driftDegPerSecond, bool learnBias, bool driftLog);
 
     EngineStatus status() const;
 
@@ -87,6 +87,7 @@ private:
     std::array<int, 6> axisSign_;
     std::array<int, 3> airpodsSign_;
     double airpodsDrift_;
+    bool airpodsLearnBias_, airpodsDriftLog_;
     bool outputChanged_ = false;
 };
 

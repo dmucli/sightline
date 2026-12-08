@@ -49,30 +49,89 @@ void HeadphoneTracker::setDriftRate(double degPerSecond)
         drift_ = 0;
 }
 
+void HeadphoneTracker::setLearnBias(bool on)
+{
+    learnBias_ = on;
+    if (!on)
+        biasOffset_ = 0;
+}
+
 HeadPose HeadphoneTracker::update(const Quat& attitude, double seconds)
 {
     Quat q = attitude.normalized();
+    double dt = haveTime_ ? std::clamp(seconds - lastTime_, 0.0, 0.2) : 0.0;
+    lastTime_ = seconds;
+    haveTime_ = true;
+
     if (recenterPending_) {
         reference_ = q;
-        drift_ = 0;
+        drift_ = biasOffset_ = previousRawYaw_ = chunkTime_ = chunkYaw_ = 0;
+        havePrevious_ = false;  // after a reconnect, the last sample is from before it: not a jump
         recenterPending_ = false;
     }
     // Orientation relative to the centre, in the centre's body frame.
     HeadphoneEuler e = headphoneEuler((reference_.conjugate() * q).normalized());
+    double rawYaw = e.yaw;
 
-    if (driftRate_ > 0) {
-        double dt = haveTime_ ? std::clamp(seconds - lastTime_, 0.0, 0.2) : 0.0;
-        drift_ = stepYawDrift(drift_, e.yaw, driftRate_, dt);
-        e.yaw -= drift_;
+    // Angular speed between samples (q and -q are the same attitude), smoothed over about half a second.
+    if (havePrevious_ && dt > 0) {
+        double dot = std::fabs(previous_.w * q.w + previous_.x * q.x + previous_.y * q.y + previous_.z * q.z);
+        double angle = 2 * std::acos(std::min(1.0, dot)) * kDeg;
+        if (angle > kJumpDegrees) {
+            stats_.jumps++;
+            stillTime_ = 0;
+            speed_ = kStillSpeed * 10;
+        } else {
+            double a = std::min(1.0, dt / 0.5);
+            speed_ += (angle / dt - speed_) * a;
+        }
+        bool still = speed_ < kStillSpeed;
+        stillTime_ = still ? stillTime_ + dt : 0;
+        stats_.totalSeconds += dt;
+
+        if (stillTime_ >= kStillDelay) {
+            stats_.stillSeconds += dt;
+            chunkTime_ += dt;
+            chunkYaw_ += std::remainder(rawYaw - previousRawYaw_, 360.0);
+            if (chunkTime_ >= kBiasChunk) {
+                double slope = chunkYaw_ / chunkTime_;
+                if (std::fabs(slope) > kMaxBias) {
+                    stats_.rejectedChunks++;
+                } else if (learnBias_) {
+                    double weight = chunkTime_ / std::min(kBiasTau, stats_.learnedSeconds + chunkTime_);
+                    bias_ += (slope - bias_) * weight;
+                    stats_.learnedSeconds += chunkTime_;
+                }
+                chunkTime_ = chunkYaw_ = 0;
+            }
+        } else {
+            chunkTime_ = chunkYaw_ = 0;  // a chunk only counts if the head stayed still all through it
+        }
     }
-    lastTime_ = seconds;
-    haveTime_ = true;
+    previous_ = q;
+    havePrevious_ = true;
+    previousRawYaw_ = rawYaw;
+
+    if (learnBias_)
+        biasOffset_ += bias_ * dt;
+    double yaw = std::remainder(rawYaw - biasOffset_, 360.0);
+
+    bool still = stillTime_ >= kStillDelay;
+    if (driftRate_ > 0 && still && std::fabs(yaw - drift_) < kPullZone)
+        drift_ = stepYawDrift(drift_, yaw, driftRate_, dt);
+    yaw -= drift_;
+
+    stats_.biasDegPerSecond = bias_;
+    stats_.biasOffset = biasOffset_;
+    stats_.pullOffset = drift_;
+    stats_.rawYaw = rawYaw;
+    stats_.still = still;
 
     // In the body frame, yaw + is a left turn and pitch + is nose up, as HeadPose wants (checked on AirPods 3;
     // AirTracker negates pitch for opentrack's convention, not because the sensor reads it backwards). Roll + is
     // right ear down, and HeadPose wants roll + left, so roll is negated.
     HeadPose h;
-    h.yaw = e.yaw;
+    h.yaw = yaw;
     h.pitch = e.pitch;
     h.roll = -e.roll;
     return h;

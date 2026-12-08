@@ -11,11 +11,90 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <ctime>
+#include <fstream>
+#include <sys/stat.h>
 #include <thread>
 
 namespace tir {
 
 namespace {
+
+// AirPods drift log: one CSV row every 10 s while AirPods are streaming, for working out how the yaw drifts.
+class DriftLog {
+public:
+    void write(double t, const HeadphoneDriftStats& d, double outYaw, double stillPct)
+    {
+        if (!open())
+            return;
+        char time[32];
+        std::time_t now = std::time(nullptr);
+        std::strftime(time, sizeof time, "%Y-%m-%dT%H:%M:%S", std::localtime(&now));
+        char line[256];
+        std::snprintf(line, sizeof line, "%s,%.1f,%.2f,%.2f,%.3f,%.2f,%.2f,%.0f,%.0f,%d,%d\n", time, t, d.rawYaw,
+                      outYaw, d.biasDegPerSecond * 60, d.biasOffset, d.pullOffset, stillPct, d.learnedSeconds, d.jumps,
+                      d.rejectedChunks);
+        out_ << line;
+        out_.flush();
+    }
+    // A manual recentre: how far the view was from the centre is the drift the user saw.
+    void recentred(double t, const HeadphoneDriftStats& d, double outYaw)
+    {
+        if (!open())
+            return;
+        char line[160];
+        std::snprintf(line, sizeof line, "# recentre at %.1f s: view yaw %.2f, raw yaw %.2f\n", t, outYaw, d.rawYaw);
+        out_ << line;
+        out_.flush();
+    }
+    static std::string path()
+    {
+        const char* home = std::getenv("HOME");
+        return std::string(home ? home : "/tmp") + "/Library/Logs/Sightline/airpods-drift.csv";
+    }
+
+private:
+    bool open()
+    {
+        if (out_.is_open())
+            return true;
+        if (failed_)
+            return false;
+        static const char* header =
+            "time,seconds,raw_yaw,view_yaw,bias_deg_per_min,bias_removed,pull_removed,still_pct,learned_s,jumps,"
+            "rejected_chunks";
+        std::string p = path(), dir = p.substr(0, p.rfind('/'));
+        mkdir(dir.c_str(), 0755);
+        {
+            // A log from an older version has other columns: keep it beside the new one.
+            std::ifstream old(p);
+            std::string first;
+            if (old && std::getline(old, first) && first != header)
+                std::rename(p.c_str(), (dir + "/airpods-drift.old.csv").c_str());
+        }
+        struct stat st {};
+        bool fresh = stat(p.c_str(), &st) != 0 || st.st_size == 0;
+        out_.open(p, std::ios::app);
+        if (!out_) {
+            failed_ = true;
+            return false;
+        }
+        if (fresh)
+            out_ << header << "\n";
+        out_ << "# session start\n";
+        return true;
+    }
+    std::ofstream out_;
+    bool failed_ = false;
+};
+
+std::string signedDegrees(double v, int decimals = 1)
+{
+    char b[32];
+    std::snprintf(b, sizeof b, "%+.*f", decimals, v);
+    return b;
+}
 
 HeadPose withSigns(HeadPose p, const std::array<int, 6>& s)
 {
@@ -36,7 +115,9 @@ Engine::Engine(EngineOptions options)
       smoothing_(options_.settings.smoothing),
       axisSign_(options_.settings.axisSign),
       airpodsSign_(options_.settings.airpodsAxisSign),
-      airpodsDrift_(options_.settings.airpodsDrift)
+      airpodsDrift_(options_.settings.airpodsDrift),
+      airpodsLearnBias_(options_.settings.airpodsLearnBias),
+      airpodsDriftLog_(options_.settings.airpodsDriftLog)
 {
     status_.source = options_.settings.source;
 }
@@ -77,11 +158,14 @@ void Engine::setAxisSigns(const std::array<int, 6>& signs)
     outputChanged_ = true;
 }
 
-void Engine::setAirPodsTuning(const std::array<int, 3>& signs, double driftDegPerSecond)
+void Engine::setAirPodsTuning(const std::array<int, 3>& signs, double driftDegPerSecond, bool learnBias,
+                              bool driftLog)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     airpodsSign_ = signs;
     airpodsDrift_ = driftDegPerSecond;
+    airpodsLearnBias_ = learnBias;
+    airpodsDriftLog_ = driftLog;
     outputChanged_ = true;
 }
 
@@ -369,12 +453,16 @@ int Engine::runAirPods(NpBridge& bridge, UdpSender& udp)
     Profile profile;
     PoseFilter filter;
     std::array<int, 6> signs{};
+    bool driftLogOn = false;
+    DriftLog driftLog;
     auto reloadOutput = [&] {
         std::lock_guard<std::mutex> lock(mutex_);
         profile = profile_;
         filter.setSmoothing(smoothing_);
         signs = {airpodsSign_[0], airpodsSign_[1], airpodsSign_[2], 1, 1, 1};
         tracker.setDriftRate(airpodsDrift_);
+        tracker.setLearnBias(airpodsLearnBias_);
+        driftLogOn = airpodsDriftLog_;
         outputChanged_ = false;
     };
     reloadOutput();
@@ -390,6 +478,12 @@ int Engine::runAirPods(NpBridge& bridge, UdpSender& udp)
     auto permission = HeadphoneMotion::Permission::NotDetermined;
     unsigned count = 0;
     int result = 0;
+    const auto start = now;
+    auto lastDriftRow = now, lastDriftLine = now;
+    double stillAtRow = 0, totalAtRow = 0, stillAtLine = 0, totalAtLine = 0;
+    int jumpsLogged = 0;
+    unsigned retries = 0;
+    auto since = [&](Clock::time_point t) { return std::chrono::duration<double>(t - start).count(); };
     while (!stop_) {
         motion.wait(samples, tick);
         now = Clock::now();
@@ -408,8 +502,16 @@ int Engine::runAirPods(NpBridge& bridge, UdpSender& udp)
         }
         if (outputChanged_)
             reloadOutput();
-        if (recenter_.exchange(false))
+        if (recenter_.exchange(false)) {
+            if (haveSample && now - lastSample < std::chrono::milliseconds(500)) {
+                const HeadphoneDriftStats& d = tracker.stats();
+                log("AirPods: recentred, the view was " + signedDegrees(measured.yaw) + "° off in yaw (bias " +
+                    signedDegrees(d.biasDegPerSecond * 60, 2) + "°/min)");
+                if (driftLogOn)
+                    driftLog.recentred(since(now), d, measured.yaw);
+            }
             tracker.recenter();
+        }
 
         for (const auto& sample : samples) {
             double t = std::chrono::duration<double>(sample.time.time_since_epoch()).count();
@@ -419,6 +521,36 @@ int Engine::runAirPods(NpBridge& bridge, UdpSender& udp)
             count++;
         }
         bool live = haveSample && now - lastSample < std::chrono::milliseconds(500);
+
+        if (live) {
+            const HeadphoneDriftStats& d = tracker.stats();
+            if (d.jumps > jumpsLogged) {
+                log("AirPods: the attitude jumped (CoreMotion reset its reference); recentre if the view is off");
+                jumpsLogged = d.jumps;
+            }
+            auto pct = [&](double still, double total) {
+                return d.totalSeconds > total ? 100 * (d.stillSeconds - still) / (d.totalSeconds - total) : 0.0;
+            };
+            if (now - lastDriftRow >= std::chrono::seconds(10)) {
+                if (driftLogOn)
+                    driftLog.write(since(now), d, measured.yaw, pct(stillAtRow, totalAtRow));
+                stillAtRow = d.stillSeconds;
+                totalAtRow = d.totalSeconds;
+                lastDriftRow = now;
+            }
+            if (now - lastDriftLine >= std::chrono::seconds(60)) {
+                char line[200];
+                std::snprintf(line, sizeof line,
+                              "AirPods drift: bias %+.2f°/min (learned from %.0f s still), removed %+.1f° bias "
+                              "%+.1f° pull, still %.0f%% of the last minute",
+                              d.biasDegPerSecond * 60, d.learnedSeconds, d.biasOffset, d.pullOffset,
+                              pct(stillAtLine, totalAtLine));
+                log(line);
+                stillAtLine = d.stillSeconds;
+                totalAtLine = d.totalSeconds;
+                lastDriftLine = now;
+            }
+        }
 
         // dt must stay above 0 (the filter treats 0 as a restart), so it steps at most once per tick.
         double dt = std::chrono::duration<double>(now - lastFiltered).count();
@@ -447,9 +579,16 @@ int Engine::runAirPods(NpBridge& bridge, UdpSender& udp)
             lastBeat = now;
         }
 
-        // The headphones stopped sending (they went to sleep or another device took them): start the updates again.
-        if ((connected || haveSample) && !live && now - lastRestart > std::chrono::seconds(5)) {
-            motion.restart();
+        // No motion: the headphones are off, asleep, on another device, or CoreMotion missed them (it often does not
+        // report headphones that were already connected). Keep trying every 3 s, with a new manager every fourth
+        // try, and at once when the sound output changes.
+        if (live) {
+            retries = 0;
+        } else if (ms.outputChanges || now - lastRestart >= std::chrono::seconds(3)) {
+            if (ms.outputChanges || ++retries % 4 == 0)
+                motion.reset();
+            else
+                motion.restart();
             lastRestart = now;
         }
 
