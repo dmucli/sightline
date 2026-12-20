@@ -82,12 +82,16 @@ HeadPose HeadphoneTracker::update(const Quat& attitude, double seconds)
 
     if (recenterPending_) {
         reference_ = q;
+        heading_ = Quat::axisAngle(0, 0, 1, headphoneEuler(q).yaw);
         drift_ = biasOffset_ = previousRawYaw_ = chunkTime_ = chunkYaw_ = 0;
         havePrevious_ = false;  // after a reconnect, the last sample is from before it: not a jump
         recenterPending_ = false;
     }
-    // Orientation relative to the centre, in the centre's body frame.
-    HeadphoneEuler e = headphoneEuler((reference_.conjugate() * q).normalized());
+    // Orientation relative to the centre, as the head moved it: the head's turn since the centre (q * reference^-1,
+    // in CoreMotion's frame, whose z is vertical) seen from the centre's heading. Turns are about the vertical, not
+    // about the headphones' own z axis: AirPods sit tilted in the ears, and a level turn about their tilted axis
+    // would also read as pitch and roll.
+    HeadphoneEuler e = headphoneEuler((heading_.conjugate() * q * reference_.conjugate() * heading_).normalized());
     double rawYaw = e.yaw;
 
     // Angular speed between samples (q and -q are the same attitude), smoothed over about half a second.

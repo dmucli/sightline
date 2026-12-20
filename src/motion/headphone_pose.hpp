@@ -97,7 +97,7 @@ public:
 
 private:
     bool recenterPending_ = true;
-    Quat reference_, previous_;
+    Quat reference_, heading_, previous_;  // heading_: the yaw part of reference_, about the vertical
     bool havePrevious_ = false;
     double driftRate_ = 0, drift_ = 0, lastTime_ = 0;
     bool haveTime_ = false;
