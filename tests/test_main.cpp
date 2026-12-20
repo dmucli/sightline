@@ -884,27 +884,40 @@ static void testHeadphoneTracker()
 
     // The first sample is the centre, whatever way the headphones face; movements are measured from there.
     const Quat centre = Quat::axisAngle(0.3, -0.5, 0.8, 70);
+    // A head movement `r` (in the level head frame: z up, y forward) from the centre. CoreMotion's z is vertical.
+    const Quat heading = Quat::axisAngle(0, 0, 1, headphoneEuler(centre).yaw);
+    auto moved = [&](const Quat& r) { return heading * r * heading.conjugate() * centre; };
     HeadphoneTracker t;
     HeadPose h = t.update(centre, 0);
     CHECK_NEAR(h.yaw, 0, 1e-9);
     CHECK_NEAR(h.pitch, 0, 1e-9);
     CHECK_NEAR(h.roll, 0, 1e-9);
-    h = t.update(centre * yawL, 0.04);
+    h = t.update(moved(yawL), 0.04);
     CHECK_NEAR(h.yaw, 30, 1e-9);  // turning left is yaw +, as for the camera
     CHECK_NEAR(h.pitch, 0, 1e-9);
     // Nose up is pitch + in both frames; roll is negated (HeadPose has roll + left).
-    h = t.update(centre * pitch, 0.08);
+    h = t.update(moved(pitch), 0.08);
     CHECK_NEAR(h.pitch, 20, 1e-9);
-    h = t.update(centre * roll, 0.12);
+    h = t.update(moved(roll), 0.12);
     CHECK_NEAR(h.roll, 15, 1e-9);
     CHECK(h.x == 0 && h.y == 0 && h.z == 0);
     // q and -q are the same attitude.
-    Quat flipped = centre * yawL;
+    Quat flipped = moved(yawL);
     flipped = {-flipped.w, -flipped.x, -flipped.y, -flipped.z};
     CHECK_NEAR(t.update(flipped, 0.16).yaw, 30, 1e-9);
 
+    // AirPods sit tilted in the ears (here 8 deg forward, 6 deg sideways). A level head turn is a turn about the
+    // vertical, not about the AirPods' own z axis, and must not read as pitch or roll.
+    const Quat tilted = Quat::axisAngle(0, 0, 1, 50) * Quat::axisAngle(1, 0, 0, -8) * Quat::axisAngle(0, 1, 0, 6);
+    HeadphoneTracker tilt;
+    tilt.update(tilted, 0);
+    h = tilt.update(Quat::axisAngle(0, 0, 1, 26) * tilted, 0.04);
+    CHECK_NEAR(h.yaw, 26, 1e-9);
+    CHECK_NEAR(h.pitch, 0, 1e-9);
+    CHECK_NEAR(h.roll, 0, 1e-9);
+
     t.recenter();
-    h = t.update(centre * yawL, 0.2);
+    h = t.update(moved(yawL), 0.2);
     CHECK_NEAR(h.yaw, 0, 1e-9);
     h = t.update(centre, 0.24);
     CHECK_NEAR(h.yaw, -30, 1e-9);
@@ -915,7 +928,7 @@ static void testHeadphoneTracker()
     d.setDriftRate(1.0);
     d.update(centre, 0);
     for (int i = 1; i <= 250; i++)
-        h = d.update(centre * yaw10, i * 0.04);
+        h = d.update(moved(yaw10), i * 0.04);
     CHECK(h.yaw > 0.5 && h.yaw < 3);
     CHECK(d.stats().still);
     // ...but a held look 30 degrees to the side is outside the pull zone and stays where it is.
@@ -923,12 +936,12 @@ static void testHeadphoneTracker()
     held.setDriftRate(1.0);
     held.update(centre, 0);
     for (int i = 1; i <= 250; i++)
-        h = held.update(centre * yawL, i * 0.04);
+        h = held.update(moved(yawL), i * 0.04);
     CHECK_NEAR(h.yaw, 30, 1e-9);
 
     // Bias learning: a still head whose raw yaw creeps at 1 deg/min learns that rate...
     const double creep = 1.0 / 60;
-    auto drifting = [&](double tt, double look) { return centre * Quat::axisAngle(0, 0, 1, creep * tt + look); };
+    auto drifting = [&](double tt, double look) { return moved(Quat::axisAngle(0, 0, 1, creep * tt + look)); };
     HeadphoneTracker b;
     b.setLearnBias(true);
     double ts = 0;
@@ -948,7 +961,7 @@ static void testHeadphoneTracker()
     HeadphoneTracker settle;
     settle.setLearnBias(true);
     for (double u = 0; u <= 60; u += 0.04)
-        settle.update(centre * Quat::axisAngle(0, 0, 1, 0.1 * u), u);
+        settle.update(moved(Quat::axisAngle(0, 0, 1, 0.1 * u)), u);
     CHECK_NEAR(settle.stats().biasDegPerSecond, 0, 1e-12);
     CHECK(settle.stats().rejectedChunks >= 10 && settle.stats().learnedSeconds == 0);
 
@@ -956,14 +969,14 @@ static void testHeadphoneTracker()
     HeadphoneTracker m;
     m.setLearnBias(true);
     for (double u = 0; u <= 60; u += 0.04)
-        m.update(centre * Quat::axisAngle(0, 0, 1, 20 * std::sin(u * 1.6)), u);
+        m.update(moved(Quat::axisAngle(0, 0, 1, 20 * std::sin(u * 1.6))), u);
     CHECK_NEAR(m.stats().biasDegPerSecond, 0, 1e-9);
     CHECK(m.stats().stillSeconds < 1);
 
     // A step of more than 25 degrees between two samples is a reference jump, not a head movement.
     HeadphoneTracker j;
     j.update(centre, 0);
-    j.update(centre * Quat::axisAngle(0, 0, 1, 40), 0.04);
+    j.update(moved(Quat::axisAngle(0, 0, 1, 40)), 0.04);
     CHECK(j.stats().jumps == 1);
     // After a recentre (as on a reconnect) the first sample is not compared with the one before it.
     j.recenter();
